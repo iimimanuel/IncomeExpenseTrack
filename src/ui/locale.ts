@@ -1,0 +1,185 @@
+import englishStrings from '../../assets/l10n/app_en.json';
+import arabicStrings from '../../assets/l10n/app_ar.json';
+
+// Preserve upstream translations for matching labels; stored user data is untouched.
+const upstreamArabic: Record<string, string> = {};
+for (const [key, value] of Object.entries(englishStrings)) {
+  const translated = (arabicStrings as Record<string, unknown>)[key];
+  if (typeof value === 'string' && typeof translated === 'string' && !value.includes('{'))
+    upstreamArabic[value] = translated;
+}
+
+// The RN layout has some labels that do not occur verbatim in the Flutter UI.
+const arabic: Record<string, string> = {
+  Home: 'الرئيسية',
+  Activity: 'النشاط',
+  Accounts: 'الحسابات',
+  Categories: 'الفئات',
+  Merchants: 'التجار',
+  Budgets: 'الميزانيات',
+  Recurring: 'المتكرر',
+  Loans: 'القروض',
+  'Savings circles': 'الجمعيات',
+  Settings: 'الإعدادات',
+  General: 'عام',
+  Security: 'الأمان',
+  Language: 'اللغة',
+  Reminders: 'التذكيرات',
+  'Home page': 'الصفحة الرئيسية',
+  'Backup & restore': 'النسخ الاحتياطي والاستعادة',
+  'CSV files': 'ملفات CSV',
+  About: 'حول التطبيق',
+  Transfer: 'تحويل',
+  Transfers: 'التحويلات',
+  Income: 'الدخل',
+  Spending: 'المصروفات',
+  Balance: 'الرصيد',
+  Remaining: 'المتبقي',
+  Settled: 'مسدد',
+  Overdue: 'متأخر',
+  Pot: 'المجموع',
+  'Paid / remaining': 'المدفوع / المتبقي',
+  'You owe': 'عليك دين',
+  'Owed to you': 'دين لك',
+  'You owe the circle': 'عليك للجمعية',
+  'Circle owes you': 'الجمعية مدينة لك',
+  'Daily spending': 'الإنفاق اليومي',
+  'Income vs spending': 'الدخل مقابل المصروفات',
+  'Monthly trend': 'الاتجاه الشهري',
+  'Month comparison': 'مقارنة الأشهر',
+  'Weekday averages': 'متوسط أيام الأسبوع',
+  'Recent activity': 'النشاط الأخير',
+  'This month to date': 'هذا الشهر حتى اليوم',
+  'Last month to same day': 'الشهر الماضي حتى اليوم',
+  'New entry': 'عملية جديدة',
+  'Edit entry': 'تعديل العملية',
+  'New category': 'فئة جديدة',
+  'Edit category': 'تعديل الفئة',
+  'New merchant': 'تاجر جديد',
+  'Rename merchant': 'إعادة تسمية التاجر',
+  'New account': 'حساب جديد',
+  'Edit account': 'تعديل الحساب',
+  'Edit transfer': 'تعديل التحويل',
+  'New budget': 'ميزانية جديدة',
+  'Edit budget': 'تعديل الميزانية',
+  'New recurring item': 'عنصر متكرر جديد',
+  'Edit recurring item': 'تعديل العنصر المتكرر',
+  'New loan': 'قرض جديد',
+  'Edit loan': 'تعديل القرض',
+  'New savings circle': 'جمعية جديدة',
+  'Edit savings circle': 'تعديل الجمعية',
+  Save: 'حفظ',
+  'Saving…': 'جارٍ الحفظ…',
+  Cancel: 'إلغاء',
+  Edit: 'تعديل',
+  Delete: 'حذف',
+  Close: 'إغلاق',
+  Reopen: 'إعادة فتح',
+  Pause: 'إيقاف مؤقت',
+  Resume: 'استئناف',
+  Show: 'إظهار',
+  Hide: 'إخفاء',
+  'Show amounts': 'إظهار المبالغ',
+  'Hide amounts': 'إخفاء المبالغ',
+  Lock: 'قفل',
+  Voice: 'صوت',
+  Unlock: 'فتح القفل',
+  'Checking…': 'جارٍ التحقق…',
+  'Use biometrics': 'استخدام البصمة',
+  'Forgot PIN?': 'نسيت الرمز؟',
+  'Try again': 'حاول مجدداً',
+  'Erase data and reset PIN': 'مسح البيانات وإعادة تعيين الرمز',
+  'Type ERASE to confirm': 'اكتب ERASE للتأكيد',
+  PIN: 'رمز PIN',
+  'Current PIN': 'رمز PIN الحالي',
+  'Confirm PIN': 'تأكيد رمز PIN',
+  'PIN (4–6 digits)': 'رمز PIN (٤–٦ أرقام)',
+  'New PIN (4–6 digits)': 'رمز PIN جديد (٤–٦ أرقام)',
+  'Current PIN (if set)': 'رمز PIN الحالي (إن وجد)',
+  'Set a PIN': 'تعيين رمز PIN',
+  'Set / change PIN': 'تعيين / تغيير رمز PIN',
+  'Set or change PIN': 'تعيين أو تغيير رمز PIN',
+  'Remove PIN': 'إزالة رمز PIN',
+  'Private screen': 'شاشة خاصة',
+  'Biometric unlock': 'فتح بالبصمة',
+  'Hide amounts by default': 'إخفاء المبالغ افتراضياً',
+  'Enable reminders': 'تفعيل التذكيرات',
+  'Show amounts in reminders': 'إظهار المبالغ في التذكيرات',
+  'No reminder': 'بدون تذكير',
+  'On the day': 'في نفس اليوم',
+  'Find currency by code': 'ابحث عن رمز العملة',
+  'Choose your currency': 'اختر العملة',
+  'Start tracking': 'ابدأ التتبع',
+  'Import a backup': 'استيراد نسخة احتياطية',
+  Search: 'بحث',
+  'Search descriptions and merchants': 'ابحث في الأوصاف والتجار',
+  'From (yyyy-MM-dd)': 'من (yyyy-MM-dd)',
+  'To (yyyy-MM-dd)': 'إلى (yyyy-MM-dd)',
+  'All categories': 'كل الفئات',
+  Uncategorized: 'بدون فئة',
+  'Main category': 'فئة رئيسية',
+  'No entries yet.': 'لا توجد عمليات بعد.',
+  'No transfers yet. Transfers do not count as income or spending.':
+    'لا توجد تحويلات بعد. لا تحتسب التحويلات دخلاً أو مصروفاً.',
+  'No items yet. Add one to get started.': 'لا توجد عناصر بعد. أضف عنصراً للبدء.',
+  'Untitled entry': 'عملية بلا عنوان',
+  'Set default': 'تعيين كافتراضي',
+  'Delete & move': 'حذف ونقل',
+  'Repay / settle': 'سداد / تسوية',
+  'Post entry': 'تسجيل العملية',
+  'Record payment': 'تسجيل دفعة',
+  'Record payout': 'تسجيل صرف',
+  'Your payout': 'صرفك',
+  'Export encrypted': 'تصدير مشفر',
+  'Export plain JSON': 'تصدير JSON عادي',
+  'Import backup': 'استيراد نسخة احتياطية',
+  'Enable daily automatic backup': 'تفعيل النسخ الاحتياطي اليومي',
+  'Disable automatic backup': 'تعطيل النسخ الاحتياطي التلقائي',
+  'Backup password': 'كلمة مرور النسخة الاحتياطية',
+  'Export CSV': 'تصدير CSV',
+  'Import CSV': 'استيراد CSV',
+  'Add new rows': 'إضافة الصفوف الجديدة',
+  'Source & license': 'المصدر والترخيص',
+  'Erase all data': 'مسح جميع البيانات',
+  'Erase all local data': 'مسح كل البيانات المحلية',
+  'One currency for all accounts. Amounts are not converted.':
+    'عملة واحدة لكل الحسابات. لا تُحوّل المبالغ.',
+  'Block Android screenshots and recent-app previews.':
+    'منع لقطات الشاشة ومعاينات التطبيقات الأخيرة على أندرويد.',
+  'Hide again at launch and after 30 seconds away.':
+    'إخفاء المبالغ عند التشغيل وبعد الابتعاد ٣٠ ثانية.',
+  system: 'النظام',
+  light: 'فاتح',
+  dark: 'داكن',
+  black: 'أسود',
+  all: 'الكل',
+  expense: 'مصروف',
+  income: 'دخل',
+  unsettled: 'غير مسدد',
+  settled: 'مسدد',
+  transactions: 'العمليات',
+  categories: 'الفئات',
+  merchants: 'التجار',
+  weekly: 'أسبوعي',
+  monthly: 'شهري',
+  English: 'الإنجليزية',
+  Arabic: 'العربية',
+};
+
+export function translate(value: string, language: 'en' | 'ar'): string {
+  if (language === 'en') return value;
+  if (upstreamArabic[value] || arabic[value]) return upstreamArabic[value] ?? arabic[value];
+  // Common labels containing counts or user-provided names.
+  return value
+    .replace(/^\+ New entry$/, '+ عملية جديدة')
+    .replace(/^\+ Account$/, '+ حساب')
+    .replace(/^\+ Add$/, '+ إضافة')
+    .replace(/^(\d+) entries$/, '$1 عملية')
+    .replace(/^(\d+) days before$/, 'قبل $1 أيام')
+    .replace(/^Round (\d+)/, 'الدور $1')
+    .replace(/ · Your payout$/, ' · صرفك')
+    .replace(/^Repayment · /, 'سداد · ')
+    .replace(/^Payment · /, 'دفعة · ')
+    .replace(/^Payout · /, 'صرف · ')
+    .replace(/ · Tap to dismiss$/, ' · اضغط للإخفاء');
+}
