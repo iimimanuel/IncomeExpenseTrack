@@ -2,7 +2,7 @@
 
 An open-source Android-first recreation of [software-ace/PocketSense](https://github.com/software-ace/PocketSense), based on commit `3e8f626a0bcd6868ddec199cfabd9f97c248e4e4` (upstream version 2.7.0+511). The code is GPL-3.0-or-later; see [LICENSE](LICENSE). The bundled upstream demo backup is a test fixture.
 
-**Status:** substantial implementation, not full feature parity or a tested Android release. TypeScript checks, 31 unit tests, Android JavaScript bundling, Android native-project generation, and web bundling passed. APK compilation and device tests have not run here because an Android SDK is unavailable. The web build is only a session-only preview.
+**Status:** substantial implementation, not full feature parity or a tested Android release. TypeScript checks, 29 unit tests, Android JavaScript bundling, Android native-project generation, and web bundling passed. APK compilation and device tests have not run here because an Android SDK is unavailable. The web build is only a session-only preview.
 
 ## Run and verify
 
@@ -21,31 +21,31 @@ The Android build requires the custom development build. Expo Go cannot open the
 
 ## Feature coverage
 
-| Area                     | Implemented in source                                                                                                                                   | Remaining or unverified                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Home                     | Month totals; accounts, loans, circles, categories, merchants, trends, daily spending, comparison and weekday charts; card order and visibility         | Visual fidelity and chart behavior need device review                            |
-| Activity                 | Search, type/category/date filtering, entry edit and delete                                                                                             | Swipe and desktop table layouts are absent                                       |
-| Accounts                 | Opening balances, transfers, default account, close/reopen and delete with history migration                                                            | Device interaction tests                                                         |
-| Categories and merchants | CRUD, subcategory parent selection, merchant rename propagation                                                                                         | Bulk actions and full upstream polish                                            |
-| Budgets                  | Weekly/monthly limits, progress and over-budget state                                                                                                   | Device interaction tests                                                         |
-| Recurring                | Schedule math, create/edit/pause/post, reminders                                                                                                        | Calendar view and missed reminder behavior                                       |
-| Loans                    | Create, repayments, balances, settle via full repayment, linked entries and delete                                                                      | Device interaction tests                                                         |
-| Savings circles          | Schedule, partial payments, payout, position and linked entries                                                                                         | Device interaction tests                                                         |
-| CSV                      | Import preview, duplicate/rejected rows, export for transactions/categories/merchants                                                                   | File picker and share behavior on Android not tested                             |
-| Backup                   | v1–v5 JSON validation, encrypted AES-256-GCM envelope, import/export, daily folder backup                                                               | Automatic backup and SAF retention need device testing                           |
-| Privacy                  | SQLCipher configuration, keystore-held random database key, PIN and retry delay, biometrics, screen capture block, amount hiding                        | Native security and lifecycle behavior require device audit                      |
-| Android quick add        | Widget, app shortcuts, native speech recognizer, review form                                                                                            | Native compilation and quick-add flow untested                                   |
-| Language                 | English/Arabic setting, upstream Arabic catalog for matching text, RN-specific labels, RTL layout in shared controls; Arabic digits accepted in amounts | Some interpolated text and system dialogs are still English; needs device review |
-| Sync                     | None                                                                                                                                                    | Wi-Fi discovery, pairing, encrypted transport and merge are missing              |
-| Desktop                  | Responsive wide navigation and browser preview                                                                                                          | Linux/Windows native parity is missing                                           |
+| Area                     | Implemented in source                                                                                                                           | Remaining or unverified                                             |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Home                     | Month totals; accounts, loans, circles, categories, merchants, trends, daily spending, comparison and weekday charts; card order and visibility | Visual fidelity and chart behavior need device review               |
+| Activity                 | Search, type/category/date filtering, entry edit and delete                                                                                     | Swipe and desktop table layouts are absent                          |
+| Accounts                 | Opening balances, transfers, default account, close/reopen and delete with history migration                                                    | Device interaction tests                                            |
+| Categories and merchants | CRUD, subcategory parent selection, merchant rename propagation                                                                                 | Bulk actions and full upstream polish                               |
+| Budgets                  | Weekly/monthly limits, progress and over-budget state                                                                                           | Device interaction tests                                            |
+| Recurring                | Schedule math, create/edit/pause/post, reminders                                                                                                | Calendar view and missed reminder behavior                          |
+| Loans                    | Create, repayments, balances, settle via full repayment, linked entries and delete                                                              | Device interaction tests                                            |
+| Savings circles          | Schedule, partial payments, payout, position and linked entries                                                                                 | Device interaction tests                                            |
+| CSV                      | Import preview, duplicate/rejected rows, export for transactions/categories/merchants                                                           | File picker and share behavior on Android not tested                |
+| Backup                   | v1–v5 JSON validation, encrypted AES-256-GCM envelope, import/export, daily folder backup                                                       | Automatic backup and SAF retention need device testing              |
+| Privacy                  | SQLCipher configuration, keystore-held random database key, PIN and retry delay, biometrics, screen capture block, amount hiding                | Native security and lifecycle behavior require device audit         |
+| Android quick add        | Widget, app shortcuts, native speech recognizer, review form                                                                                    | Native compilation and quick-add flow untested                      |
+| Language                 | English interface                                                                                                                               |                                                                     |
+| Sync                     | None                                                                                                                                            | Wi-Fi discovery, pairing, encrypted transport and merge are missing |
+| Desktop                  | Responsive wide navigation and browser preview                                                                                                  | Linux/Windows native parity is missing                              |
 
-No sync or complete Arabic UI parity is claimed. The app cannot be considered fully recreated until sync is implemented and Android security, import/export, language, and backup flows pass on-device testing.
+The app cannot be considered fully recreated until sync is implemented and Android security, import/export, and backup flows pass on-device testing.
 
 ## Verification performed here
 
 ```text
 npm run typecheck         passed
-npm test                  31 passed
+npm test                  29 passed
 npm run format:check      passed
 npm run build:android-js  passed (Hermes bundle)
 npm run prebuild:android  passed (native project generated)

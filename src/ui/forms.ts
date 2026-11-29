@@ -19,12 +19,15 @@ import {
   today,
   loanTotals,
   circleTotals,
+  currencies,
+  validForexAmount,
 } from '../domain/finance';
 import {
   addTransaction,
   circleEntry,
   loanEntry,
   renameMerchant,
+  deleteCategory,
   closeAccount,
   deleteAccount,
 } from '../domain/actions';
@@ -35,7 +38,7 @@ const money = (key = 'amount', label = 'Amount'): Field => ({
   kind: 'money',
   required: true,
 });
-const date = (key = 'date', label = 'Date (yyyy-MM-dd)', required = true): Field => ({
+const date = (key = 'date', label = 'Date', required = true): Field => ({
   key,
   label,
   kind: 'date',
@@ -49,6 +52,7 @@ const select = (
 ): Field => ({ key, label, kind: 'select', options, required });
 const amount = (v: string) => parseAmountToFils(v)!;
 const numberOrNull = (v: string | undefined) => (v ? Number(v) : null);
+const forexCurrencies = choices([...new Set(['USD', 'IDR', 'EUR', 'SGD', ...currencies])]);
 const reminderFields: Field[] = [
   select(
     'reminder_days',
@@ -94,7 +98,9 @@ export function useForms(open: (spec: EditorSpec) => void) {
   const t = data.tables;
   const defaultId = data.settings.defaultAccountId;
   const accounts = () =>
-    t.accounts.filter((a) => !a.closed).map((a) => ({ value: String(a.id), label: a.name }));
+    t.accounts
+      .filter((a) => !a.closed && a.kind !== 'investment')
+      .map((a) => ({ value: String(a.id), label: `${a.name} · ${data.settings.currency}` }));
   const accountField = select('account_id', 'Account', accounts());
   const categories = () => [
     { value: '', label: 'Uncategorized' },
@@ -108,20 +114,51 @@ export function useForms(open: (spec: EditorSpec) => void) {
   };
   return {
     transaction(row?: Transaction, prefill: Partial<Record<string, string>> = {}) {
+      const destinations = t.accounts
+        .filter(
+          (a) => a.kind === 'investment' && (!a.closed || a.id === row?.investment_account_id),
+        )
+        .map((a) => ({ value: String(a.id), label: `${a.name} · ${a.currency}` }));
+      const canLink = row?.type === 'expense' && row.loan_id == null && row.circle_id == null;
       open({
         title: row ? 'Edit entry' : 'New entry',
+        presentation: row && !row.forex_currency ? undefined : 'sheet',
         fields: [
           typeField,
           money(),
+          ...(canLink
+            ? [
+                select(
+                  'investment_account_id',
+                  'Investment account',
+                  [{ value: '', label: 'None' }, ...destinations],
+                  false,
+                ),
+                ...(row?.forex_currency && !row.investment_account_id
+                  ? [select('forex_currency', 'Recorded currency', forexCurrencies)]
+                  : []),
+                {
+                  ...money('forex_received', 'Amount received'),
+                  required: false,
+                  hint: 'Enter the amount in the investment account currency. Leave blank if both accounts use the same currency.',
+                },
+              ]
+            : []),
           text('description', 'Description', true),
           date(),
-          categoryField,
+          {
+            ...categoryField,
+            visibleWhen: (values) => !values.investment_account_id,
+          },
           text('merchant', 'Merchant (existing or new)'),
           accountField,
         ],
         initial: {
           type: row?.type ?? 'expense',
           amount: row ? filsToDecimal(row.amount_fils) : '',
+          forex_currency: row?.forex_currency ?? 'USD',
+          investment_account_id: String(row?.investment_account_id ?? ''),
+          forex_received: row?.forex_received_fils ? filsToDecimal(row.forex_received_fils) : '',
           description: row?.description ?? '',
           date: row?.date ?? today(),
           category_id: String(row?.category_id ?? ''),
@@ -129,14 +166,59 @@ export function useForms(open: (spec: EditorSpec) => void) {
           account_id: String(row?.account_id ?? defaultId),
           ...prefill,
         },
+        remove: row && {
+          title: 'Delete entry?',
+          detail: row.description,
+          action: () =>
+            change((tables) => ({
+              ...tables,
+              transactions: tables.transactions.filter((entry) => entry.id !== row.id),
+            })),
+        },
         save: async (v) => {
-          const cat = numberOrNull(v.category_id);
+          const cat =
+            v.investment_account_id ||
+            (row?.investment_account_id && v.category_id === String(row.category_id))
+              ? null
+              : numberOrNull(v.category_id);
           validCategory(cat, v.type);
           await change((t) => {
+            const destinationId = numberOrNull(v.investment_account_id);
+            const destination = t.accounts.find(
+              (a) => a.id === destinationId && a.kind === 'investment',
+            );
+            if (
+              destinationId != null &&
+              (!destination || (destination.closed && destinationId !== row?.investment_account_id))
+            )
+              throw new Error('Choose an open investment account.');
+            const sent = amount(v.amount);
+            const sourceCurrency = data.settings.currency;
+            const currency =
+              destination?.currency ??
+              (row?.forex_currency && !row.investment_account_id ? v.forex_currency : undefined);
+            const received = v.forex_received
+              ? amount(v.forex_received)
+              : destination?.currency === sourceCurrency
+                ? sent
+                : undefined;
+            if (destination && received === undefined)
+              throw new Error('Enter the amount received.');
+            if (
+              received !== undefined &&
+              (v.type !== 'expense' || !currency || !validForexAmount(currency, received))
+            )
+              throw new Error(
+                'Choose an investment account for this debit and enter a valid received amount.',
+              );
             const entry = {
               ...row,
               type: v.type as Transaction['type'],
-              amount_fils: amount(v.amount),
+              amount_fils: sent,
+              forex_received_fils: received,
+              forex_currency: received === undefined ? undefined : currency,
+              investment_account_id: destination?.id,
+              investment_source_currency: received === undefined ? undefined : sourceCurrency,
               description: v.description.trim(),
               date: v.date,
               category_id: cat,
@@ -184,6 +266,12 @@ export function useForms(open: (spec: EditorSpec) => void) {
           color: row?.color ?? '#6366f1',
           parent_id: String(row?.parent_id ?? ''),
         },
+        remove: row && {
+          title: `Delete ${row.name}?`,
+          detail:
+            'Entries remain uncategorized. Related budgets are removed and child categories become main categories.',
+          action: () => change((tables) => deleteCategory(tables, row.id)),
+        },
         save: async (v) => {
           await change((t) => {
             uniqueName(t, 'categories', v.name, row?.id);
@@ -219,6 +307,15 @@ export function useForms(open: (spec: EditorSpec) => void) {
         title: row ? 'Rename merchant' : 'New merchant',
         fields: [text('name', 'Name', true)],
         initial: { name: row?.name ?? '' },
+        remove: row && {
+          title: `Delete ${row.name}?`,
+          detail: 'Existing entries keep their merchant text.',
+          action: () =>
+            change((tables) => ({
+              ...tables,
+              merchants: tables.merchants.filter((merchant) => merchant.id !== row.id),
+            })),
+        },
         save: async (v) => {
           await change((t) => {
             uniqueName(t, 'merchants', v.name, row?.id);
@@ -233,29 +330,59 @@ export function useForms(open: (spec: EditorSpec) => void) {
       });
     },
     account(row?: Account) {
+      const kinds = ['cash', 'bank', 'savings', 'card', 'ewallet', 'investment'] as const;
       open({
-        title: row ? 'Edit account' : 'New account',
+        title: row ? 'Edit account' : 'Add account',
+        presentation: 'sheet',
         fields: [
           text('name', 'Name', true),
-          select('kind', 'Account type', choices(['cash', 'bank', 'savings', 'card', 'ewallet'])),
-          text('opening', 'Opening balance (negative allowed)', true),
+          select(
+            'kind',
+            'Account type',
+            kinds
+              .filter((kind) => !row || (kind === 'investment') === (row.kind === 'investment'))
+              .map((kind) => ({ value: kind, label: kind === 'investment' ? 'Investment' : kind })),
+          ),
+          {
+            ...select('currency', 'Account currency', forexCurrencies),
+            visibleWhen: (values) => values.kind === 'investment',
+          },
+          {
+            key: 'opening',
+            label: 'Opening balance (negative allowed)',
+            kind: 'balance',
+            required: true,
+          },
         ],
         initial: {
           name: row?.name ?? '',
           kind: row?.kind ?? 'bank',
+          currency: row?.currency ?? 'USD',
           opening: row ? filsToDecimal(row.opening_fils) : '0',
         },
         save: async (v) => {
+          const investment = v.kind === 'investment';
           const negative = v.opening.startsWith('-');
           const opening = v.opening === '0' ? 0 : parseAmountToFils(v.opening.replace(/^[-+]/, ''));
           if (opening === null) throw new Error('Invalid opening balance.');
           await change((t) => {
             uniqueName(t, 'accounts', v.name, row?.id);
+            if (
+              investment &&
+              row &&
+              row.currency !== v.currency &&
+              (row.opening_fils !== 0 ||
+                t.transactions.some((entry) => entry.investment_account_id === row.id))
+            )
+              throw new Error('Keep the currency of an account with a balance or contributions.');
+            if (investment && opening !== 0 && !validForexAmount(v.currency, opening))
+              throw new Error('Use the correct decimal places for the account currency.');
             return replace(t, 'accounts', {
               ...row,
               id: row?.id ?? newId(t.accounts),
               name: v.name.trim(),
               kind: v.kind as Account['kind'],
+              currency: investment ? v.currency : undefined,
               opening_fils: negative ? -opening : opening,
               closed: row?.closed ?? 0,
             });
@@ -263,44 +390,89 @@ export function useForms(open: (spec: EditorSpec) => void) {
         },
       });
     },
-    transfer(row?: Transfer) {
-      if (accounts().length < 2) throw new Error('Add a second open account first.');
+    transfer(row?: Transfer, targetId?: number) {
+      const currency = data.settings.currency;
+      const destinations = t.accounts.filter((a) => !a.closed || a.id === row?.to_account_id);
+      if (destinations.length < 2) throw new Error('Add a second open account first.');
+      const investmentCurrency = (id: string) =>
+        destinations.find((a) => a.id === Number(id) && a.kind === 'investment')?.currency;
       open({
         title: row ? 'Edit transfer' : 'Transfer',
+        presentation: 'sheet',
         fields: [
           select('from', 'From', accounts()),
-          select('to', 'To', accounts()),
-          money(),
+          select(
+            'to',
+            'To',
+            destinations.map((a) => ({
+              value: String(a.id),
+              label: `${a.name} · ${a.currency ?? currency}`,
+            })),
+          ),
+          money('amount', `Amount sent (${currency})`),
+          {
+            ...money('received', 'Amount received'),
+            hint: 'Enter the amount in the destination account currency. This transfer will be categorized as Investment.',
+            visibleWhen: (values) => {
+              const targetCurrency = investmentCurrency(values.to);
+              return Boolean(targetCurrency && targetCurrency !== currency);
+            },
+          },
           date(),
           text('note', 'Note'),
         ],
         initial: {
           from: String(row?.from_account_id ?? defaultId),
-          to: String(row?.to_account_id ?? ''),
+          to: String(row?.to_account_id ?? targetId ?? ''),
           amount: row ? filsToDecimal(row.amount_fils) : '',
           date: row?.date ?? today(),
           note: row?.note ?? '',
         },
         save: async (v) => {
           if (v.from === v.to) throw new Error('Choose two different accounts.');
-          await change((t) =>
-            replace(t, 'transfers', {
+          await change((t) => {
+            const destination = t.accounts.find((a) => a.id === Number(v.to));
+            if (!destination || (destination.closed && destination.id !== row?.to_account_id))
+              throw new Error('Choose an open destination account.');
+            const sent = amount(v.amount);
+            if (destination.kind === 'investment') {
+              const targetCurrency = destination.currency!;
+              const received = targetCurrency === currency ? sent : amount(v.received);
+              if (!validForexAmount(targetCurrency, received))
+                throw new Error('Enter a valid received amount in the destination currency.');
+              return addTransaction(
+                row ? { ...t, transfers: t.transfers.filter((entry) => entry.id !== row.id) } : t,
+                {
+                  type: 'expense',
+                  account_id: Number(v.from),
+                  amount_fils: sent,
+                  forex_received_fils: received,
+                  forex_currency: targetCurrency,
+                  investment_source_currency: currency,
+                  investment_account_id: destination.id,
+                  date: v.date,
+                  description: v.note.trim() || `Transfer to ${destination.name}`,
+                },
+              );
+            }
+            return replace(t, 'transfers', {
               ...row,
               id: row?.id ?? newId(t.transfers),
               from_account_id: Number(v.from),
               to_account_id: Number(v.to),
-              amount_fils: amount(v.amount),
+              amount_fils: sent,
               date: v.date,
               note: v.note,
               created_at: row?.created_at ?? new Date().toISOString(),
-            }),
-          );
+            });
+          });
         },
       });
     },
     moveAccount(row: Account, remove: boolean) {
       open({
         title: remove ? 'Delete account and move history' : 'Close account and move balance',
+        presentation: 'sheet',
         fields: [
           select(
             'into',
@@ -368,7 +540,7 @@ export function useForms(open: (spec: EditorSpec) => void) {
           typeField,
           money(),
           select('frequency', 'Repeat', choices(frequencies)),
-          date('anchor_date', 'First due date (yyyy-MM-dd)'),
+          date('anchor_date', 'First due date'),
           categoryField,
           text('merchant', 'Merchant'),
           accountField,
@@ -489,7 +661,7 @@ export function useForms(open: (spec: EditorSpec) => void) {
             required: true,
           },
           select('frequency', 'Frequency', choices(frequencies.slice(0, 3))),
-          date('start_date', 'First payment date (yyyy-MM-dd)'),
+          date('start_date', 'First payment date'),
           { key: 'payout_round', label: 'Your payout round', kind: 'integer', required: true },
           text('note', 'Note'),
           ...reminderFields,

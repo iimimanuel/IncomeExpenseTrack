@@ -11,9 +11,12 @@ module.exports = function withPocketAndroid(config) {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults);
     app.$['android:allowBackup'] = 'false';
     app.receiver = app.receiver || [];
-    if (!app.receiver.some((r) => r.$['android:name'] === '.PocketWidget'))
-      app.receiver.push({
-        $: { 'android:name': '.PocketWidget', 'android:exported': 'false' },
+    for (const [name, label, resource] of [
+      ['.PocketWidget', '@string/pocket_quick_add', '@xml/pocket_widget_info'],
+      ['.ReceiptWidget', '@string/pocket_receipt_name', '@xml/pocket_receipt_info'],
+    ]) {
+      const receiver = {
+        $: { 'android:name': name, 'android:label': label, 'android:exported': 'false' },
         'intent-filter': [
           { action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } }] },
         ],
@@ -21,11 +24,15 @@ module.exports = function withPocketAndroid(config) {
           {
             $: {
               'android:name': 'android.appwidget.provider',
-              'android:resource': '@xml/pocket_widget_info',
+              'android:resource': resource,
             },
           },
         ],
-      });
+      };
+      const index = app.receiver.findIndex((entry) => entry.$['android:name'] === name);
+      if (index === -1) app.receiver.push(receiver);
+      else app.receiver[index] = receiver;
+    }
     const activity = app.activity.find((a) => a.$['android:name'] === '.MainActivity');
     activity['meta-data'] = activity['meta-data'] || [];
     if (!activity['meta-data'].some((m) => m.$['android:name'] === 'android.app.shortcuts'))
@@ -53,16 +60,17 @@ module.exports = function withPocketAndroid(config) {
       const pkg = config.android.package;
       const java = path.join(root, 'app/src/main/java', ...pkg.split('.'));
       fs.mkdirSync(java, { recursive: true });
-      for (const filename of ['PocketPackage.kt', 'PocketWidget.kt']) {
+      for (const filename of ['PocketPackage.kt', 'PocketWidget.kt', 'ReceiptWidget.kt']) {
         const source = fs
           .readFileSync(path.join(__dirname, 'android', filename), 'utf8')
           .replaceAll('__PACKAGE__', pkg);
         fs.writeFileSync(path.join(java, filename), source);
       }
       for (const [folder, files] of Object.entries({
-        layout: ['pocket_widget.xml'],
-        xml: ['pocket_widget_info.xml', 'pocket_shortcuts.xml'],
+        layout: ['pocket_widget.xml', 'pocket_receipt.xml'],
+        xml: ['pocket_widget_info.xml', 'pocket_receipt_info.xml', 'pocket_shortcuts.xml'],
         values: ['pocket_strings.xml'],
+        drawable: ['pocket_receipt_paper.xml', 'pocket_receipt_rule.xml'],
       })) {
         const dest = path.join(root, 'app/src/main/res', folder);
         fs.mkdirSync(dest, { recursive: true });

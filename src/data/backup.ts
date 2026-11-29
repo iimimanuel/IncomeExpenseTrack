@@ -5,16 +5,16 @@ import { utf8ToBytes, bytesToUtf8 } from '@noble/ciphers/utils';
 import { fromByteArray, toByteArray } from 'base64-js';
 import type { Backup, Tables } from '../domain/models';
 import { emptyTables, tableNames } from '../domain/models';
-import { currencies, frequencies, isIsoDate } from '../domain/finance';
-import { initialTables } from '../domain/defaults';
+import { currencies, frequencies, isIsoDate, validForexAmount } from '../domain/finance';
+import { categorizeInvestments, initialTables } from '../domain/defaults';
 
 type Row = Record<string, unknown>;
 const columns: Record<keyof Tables, string> = {
   categories: 'id uid name type color parent_id',
   merchants: 'id uid name',
-  accounts: 'id uid name kind opening_fils closed',
+  accounts: 'id uid name kind opening_fils closed currency',
   transactions:
-    'id uid amount_fils type date description merchant category_id account_id loan_id circle_id created_at',
+    'id uid amount_fils forex_received_fils forex_currency investment_account_id investment_source_currency gotrade_usd_fils type date description merchant category_id account_id loan_id circle_id created_at',
   budgets: 'id uid category_id limit_fils period',
   recurring_expenses:
     'id uid description amount_fils frequency anchor_date type category_id merchant notes active account_id due_time reminder_days',
@@ -35,7 +35,7 @@ const required: Record<keyof Tables, string> = {
   transfers: 'id from_account_id to_account_id amount_fils date',
 };
 const integerFields =
-  'id amount_fils limit_fils category_id account_id loan_id circle_id parent_id from_account_id to_account_id opening_fils closed active due_time reminder_days contribution_fils rounds payout_round'.split(
+  'id amount_fils forex_received_fils investment_account_id gotrade_usd_fils limit_fils category_id account_id loan_id circle_id parent_id from_account_id to_account_id opening_fils closed active due_time reminder_days contribution_fils rounds payout_round'.split(
     ' ',
   );
 const fail = (message: string): never => {
@@ -63,6 +63,15 @@ function checkRow(table: keyof Tables, input: unknown): Row {
   }
   for (const key of ['date', 'anchor_date', 'due_date', 'start_date'])
     if (row[key] != null && !isIsoDate(row[key])) fail(`${table}: invalid calendar date.`);
+  if (
+    row.gotrade_usd_fils != null &&
+    row.forex_received_fils == null &&
+    row.forex_currency == null
+  ) {
+    row.forex_received_fils = row.gotrade_usd_fils;
+    row.forex_currency = 'USD';
+  }
+  delete row.gotrade_usd_fils;
   for (const key of ['amount_fils', 'limit_fils', 'contribution_fils'])
     if (row[key] != null && Number(row[key]) <= 0) fail(`${table}: amount must be positive.`);
   for (const key of ['name', 'person'])
@@ -73,7 +82,7 @@ function checkRow(table: keyof Tables, input: unknown): Row {
     fail('Invalid category color.');
   if (
     row.kind != null &&
-    !['cash', 'bank', 'savings', 'card', 'ewallet'].includes(String(row.kind))
+    !['cash', 'bank', 'savings', 'card', 'ewallet', 'investment'].includes(String(row.kind))
   )
     fail('Invalid account kind.');
   if (row.direction != null && !['lent', 'borrowed'].includes(String(row.direction)))
@@ -149,9 +158,13 @@ export function parseBackup(plain: string): Backup {
   for (const a of tables.accounts) {
     a.opening_fils ??= 0;
     a.closed ??= 0;
+    if (a.kind === 'investment' && !currencies.includes(a.currency ?? ''))
+      fail('Choose a supported investment account currency.');
   }
-  const defaultAccount = tables.accounts.find((a) => !a.closed) ?? tables.accounts[0];
-  if (!tables.accounts.some((a) => !a.closed)) defaultAccount.closed = 0;
+  const regularAccounts = tables.accounts.filter((a) => a.kind !== 'investment');
+  const defaultAccount = regularAccounts.find((a) => !a.closed) ?? regularAccounts[0];
+  if (!defaultAccount) throw new Error('Keep at least one spending account.');
+  defaultAccount.closed = 0;
   for (const row of [...tables.transactions, ...tables.recurring_expenses])
     row.account_id ??= defaultAccount.id;
   for (const r of tables.recurring_expenses) {
@@ -177,11 +190,35 @@ export function parseBackup(plain: string): Backup {
   };
   for (const t of [...tables.transactions, ...tables.recurring_expenses]) {
     ref(t.account_id, 'accounts', true);
+    if (tables.accounts.find((a) => a.id === t.account_id)?.kind === 'investment')
+      fail('Choose a spending account for the source.');
     ref(t.category_id, 'categories');
   }
   for (const t of tables.transactions) {
     ref(t.loan_id, 'loans');
     ref(t.circle_id, 'circles');
+    if (
+      t.forex_received_fils != null ||
+      t.forex_currency != null ||
+      t.investment_account_id != null ||
+      t.investment_source_currency != null
+    ) {
+      if (doc.currency !== (t.investment_source_currency ?? 'IDR'))
+        fail(
+          `Investment contributions require ${t.investment_source_currency ?? 'IDR'} as the spending currency.`,
+        );
+      if (t.type !== 'expense' || t.loan_id != null || t.circle_id != null)
+        fail('Forex conversions must be a standalone account debit.');
+      if (!validForexAmount(t.forex_currency ?? '', t.forex_received_fils ?? 0))
+        fail('Enter a valid destination currency and received amount.');
+      if (t.investment_account_id != null) {
+        const destination = tables.accounts.find((a) => a.id === t.investment_account_id);
+        if (destination?.kind !== 'investment' || destination.currency !== t.forex_currency)
+          fail('Choose an investment account with the matching currency.');
+      }
+      if (t.forex_currency === doc.currency && t.amount_fils !== t.forex_received_fils)
+        fail('Amounts must match when both accounts use the same currency.');
+    }
   }
   for (const b of tables.budgets) {
     ref(b.category_id, 'categories', true);
@@ -191,6 +228,12 @@ export function parseBackup(plain: string): Backup {
   for (const t of tables.transfers) {
     ref(t.from_account_id, 'accounts', true);
     ref(t.to_account_id, 'accounts', true);
+    if (
+      tables.accounts.some(
+        (a) => a.kind === 'investment' && (a.id === t.from_account_id || a.id === t.to_account_id),
+      )
+    )
+      fail('Use an investment contribution to fund an investment account.');
     if (t.from_account_id === t.to_account_id) fail('A transfer needs different accounts.');
   }
   const added = initialTables().categories.filter(
@@ -208,6 +251,7 @@ export function parseBackup(plain: string): Backup {
         ...cat,
         id: tables.categories.reduce((max, c) => Math.max(max, c.id), 0) + 1,
       });
+  categorizeInvestments(tables);
   return {
     format: 'pocketsense-backup',
     version: Number(doc.version),

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pocket_quick_add">Pocket Sense Quick Add</string>
+  <string name="pocket_receipt_name">Pocket Sense Receipt</string>
+  <string name="pocket_receipt_balance">Total balance</string>
+  <string name="pocket_receipt_spent">Spent this month</string>
+  <string name="pocket_receipt_empty">—</string>
+  <string name="pocket_expense">Expense</string>
+  <string name="pocket_income">Income</string>
+  <string name="pocket_voice">Voice</string>
+</resources>

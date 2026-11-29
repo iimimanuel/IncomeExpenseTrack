@@ -19,6 +19,14 @@ export function parseAmountToFils(input: string): number | null {
   const amount = Number(whole) * 1000 + Number(fraction.padEnd(3, '0'));
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
+
+export function formatAmountInput(input: string): string {
+  const raw = input.replace(/[, \u00a0]/g, '');
+  const parts = /^([+-]?)(\d*)(\.\d*)?$/.exec(raw);
+  if (!parts) return input;
+  const [, sign, whole, fraction = ''] = parts;
+  return sign + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction;
+}
 export function isIsoDate(s: unknown): s is string {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const time = Date.parse(s + 'T00:00:00Z');
@@ -38,6 +46,24 @@ export function addMonths(s: string, months: number): string {
   ).getUTCDate();
   target.setUTCDate(Math.min(d, last));
   return target.toISOString().slice(0, 10);
+}
+export function monthlyTrendRange(selectedMonth: string, currentDate: string, count: 6 | 12) {
+  const year = selectedMonth.slice(0, 4);
+  if (count === 12) {
+    return { start: `${year}-01-01`, end: `${year}-12-01` };
+  }
+
+  const currentMonth = currentDate.slice(0, 7) + '-01';
+  const earliestCurrentMonth = addMonths(currentMonth, -5);
+  const anchor =
+    !currentMonth.startsWith(year) ||
+    selectedMonth < earliestCurrentMonth ||
+    selectedMonth > currentMonth
+      ? selectedMonth
+      : currentMonth;
+  const june = `${year}-06-01`;
+  const end = anchor < june ? june : anchor;
+  return { start: addMonths(end, -5), end };
 }
 export function occurrence(anchor: string, frequency: Frequency, index: number): string {
   return frequency === 'weekly' || frequency === 'biweekly'
@@ -62,18 +88,51 @@ export function periodRange(period: 'weekly' | 'monthly', at = today()): [string
   const start = dayAfter(at, -((new Date(at + 'T00:00:00Z').getUTCDay() + 6) % 7));
   return [start, dayAfter(start, 6)];
 }
+export const isForexConversion = (
+  entry: Transaction,
+): entry is Transaction & { forex_currency: string; forex_received_fils: number } =>
+  entry.forex_currency != null && entry.forex_received_fils != null;
+
+export function validForexAmount(currency: string, amount: number) {
+  return (
+    currencies.includes(currency) &&
+    Number.isSafeInteger(amount) &&
+    amount > 0 &&
+    amount % 10 ** Math.max(0, 3 - currencyFractionDigits(currency)) === 0
+  );
+}
+
+const forexRate = new Intl.NumberFormat('en', { maximumFractionDigits: 6 });
+export function formatForexRate(
+  sent: number,
+  received: number,
+  currency: string,
+  hidden: boolean,
+  sourceCurrency = 'IDR',
+) {
+  return `1 ${currency} = ${sourceCurrency} ${hidden ? '•••' : forexRate.format(sent / received)}`;
+}
+
 export const totals = (rows: Transaction[], from?: string, until?: string) =>
   rows
     .filter((t) => (!from || t.date >= from) && (!until || t.date <= until))
     .reduce(
-      (a, t) => ({
-        income: a.income + (t.type === 'income' ? t.amount_fils : 0),
-        expense: a.expense + (t.type === 'expense' ? t.amount_fils : 0),
-      }),
-      { income: 0, expense: 0 },
+      (a, t) => {
+        const kind = isForexConversion(t) ? 'investment' : t.type;
+        a[kind] += t.amount_fils;
+        return a;
+      },
+      { income: 0, expense: 0, investment: 0 },
     );
 export const accountBalance = (account: Account, tables: Tables) =>
   account.opening_fils +
+  (account.kind === 'investment'
+    ? tables.transactions.reduce(
+        (sum, entry) =>
+          sum + (entry.investment_account_id === account.id ? (entry.forex_received_fils ?? 0) : 0),
+        0,
+      )
+    : 0) +
   tables.transactions
     .filter((t) => t.account_id === account.id)
     .reduce((n, t) => n + (t.type === 'income' ? t.amount_fils : -t.amount_fils), 0) +
@@ -99,6 +158,7 @@ export const budgetSpent = (
     .filter(
       (t) =>
         t.type === 'expense' &&
+        !isForexConversion(t) &&
         ids.includes(t.category_id ?? -1) &&
         t.date >= from &&
         t.date <= until,
@@ -136,9 +196,12 @@ export function circleTotals(circle: Circle, transactions: Transaction[]) {
 }
 export const circlePosition = (circle: Circle, transactions: Transaction[]) =>
   circleTotals(circle, transactions).position;
+const currencyFractionDigits = (currency: string) =>
+  new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
+    .maximumFractionDigits ?? 2;
+
 export function formatMoney(fils: number, currency: string, hidden = false) {
   if (hidden) return '•••';
-  const decimals = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
-    .maximumFractionDigits;
+  const decimals = currencyFractionDigits(currency);
   return `${currency} ${(fils / 1000).toLocaleString('en', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 }

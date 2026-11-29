@@ -4,7 +4,7 @@ import * as Crypto from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initialTables } from '../domain/defaults';
 import { makeBackup, parseBackup } from './backup';
-import { defaultSettings, type AppData } from './settings';
+import { restoreSettings, type AppData } from './settings';
 
 let database: SQLite.SQLiteDatabase | undefined;
 async function open(): Promise<SQLite.SQLiteDatabase> {
@@ -43,15 +43,14 @@ export async function loadData(): Promise<AppData> {
     value.tables = parseBackup(
       JSON.stringify(makeBackup(value.tables, value.settings.currency)),
     ).tables;
-    value.settings = { ...defaultSettings(), ...value.settings };
+    value.settings = restoreSettings(value.settings);
     return value;
   }
   // Migrate the earlier prototype only after a successful encrypted commit.
   const old = await AsyncStorage.getItem('pocketsense.tables.v1');
   const oldSettings = await AsyncStorage.getItem('pocketsense.settings.v1');
   const settings = {
-    ...defaultSettings(),
-    ...(oldSettings ? JSON.parse(oldSettings) : {}),
+    ...restoreSettings(oldSettings ? JSON.parse(oldSettings) : {}),
     onboarded: Boolean(old),
   };
   const tables = old

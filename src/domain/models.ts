@@ -1,6 +1,6 @@
 /** Database-equivalent models. Money is always integer fils (1/1000 unit). */
 export type TransactionType = 'income' | 'expense';
-export type AccountKind = 'cash' | 'bank' | 'savings' | 'card' | 'ewallet';
+export type AccountKind = 'cash' | 'bank' | 'savings' | 'card' | 'ewallet' | 'investment';
 export type Frequency = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly';
 export type CircleFrequency = Extract<Frequency, 'weekly' | 'biweekly' | 'monthly'>;
 
@@ -23,12 +23,17 @@ export interface Account {
   name: string;
   kind: AccountKind;
   opening_fils: number;
+  currency?: string;
   closed?: 0 | 1;
 }
 export interface Transaction {
   id: number;
   uid?: string;
   amount_fils: number;
+  forex_currency?: string;
+  forex_received_fils?: number;
+  investment_account_id?: number;
+  investment_source_currency?: string;
   type: TransactionType;
   date: string;
   description: string;

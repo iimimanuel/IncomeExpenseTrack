@@ -1,6 +1,12 @@
 import type { Category, Tables, Transaction } from '../domain/models';
 import { newId } from '../domain/models';
-import { filsToDecimal, isIsoDate, parseAmountToFils } from '../domain/finance';
+import {
+  filsToDecimal,
+  isForexConversion,
+  isIsoDate,
+  parseAmountToFils,
+  validForexAmount,
+} from '../domain/finance';
 import { addTransaction } from '../domain/actions';
 
 export type CsvKind = 'transactions' | 'categories' | 'merchants';
@@ -62,9 +68,21 @@ export function parseCsv(source: string): string[][] {
 }
 export function exportCsv(t: Tables, kind: CsvKind): string {
   let rows: string[][];
+  const includesForex = kind === 'transactions' && t.transactions.some(isForexConversion);
   if (kind === 'transactions')
     rows = [
-      ['date', 'type', 'amount', 'description', 'category', 'merchant', 'account'],
+      [
+        'date',
+        'type',
+        'amount',
+        'description',
+        'category',
+        'merchant',
+        'account',
+        ...(includesForex
+          ? ['forex_currency', 'forex_received', 'investment_account', 'investment_source_currency']
+          : []),
+      ],
       ...t.transactions.map((r) => [
         r.date,
         r.type,
@@ -73,6 +91,14 @@ export function exportCsv(t: Tables, kind: CsvKind): string {
         t.categories.find((c) => c.id === r.category_id)?.name ?? '',
         r.merchant ?? '',
         t.accounts.find((a) => a.id === r.account_id)?.name ?? '',
+        ...(includesForex
+          ? [
+              r.forex_currency ?? '',
+              r.forex_received_fils == null ? '' : filsToDecimal(r.forex_received_fils),
+              t.accounts.find((a) => a.id === r.investment_account_id)?.name ?? '',
+              r.investment_source_currency ?? '',
+            ]
+          : []),
       ]),
     ];
   else if (kind === 'categories')
@@ -94,6 +120,7 @@ export function previewCsv(
   t: Tables,
   kind: CsvKind,
   defaultAccountId: number,
+  currency?: string,
 ): CsvRowResult[] {
   const [head, ...rows] = parseCsv(source);
   if (!head) throw new Error('CSV is empty.');
@@ -121,6 +148,24 @@ export function previewCsv(
       if (!isIsoDate(date)) return bad('Date must be a real yyyy-MM-dd day.');
       if (!['income', 'expense'].includes(type)) return bad('Type must be income or expense.');
       if (amount === null) return bad('Use a positive amount with at most 3 decimal places.');
+      const legacyUsd = get(r, 'gotrade_usd').trim();
+      const target = get(r, 'forex_currency').trim().toUpperCase() || (legacyUsd ? 'USD' : '');
+      const receivedText = get(r, 'forex_received').trim() || legacyUsd;
+      const received = receivedText ? parseAmountToFils(receivedText) : undefined;
+      const destinationName = get(r, 'investment_account').trim().toLowerCase();
+      const sourceCurrency = get(r, 'investment_source_currency').trim().toUpperCase();
+      const investment = Boolean(target || receivedText || destinationName || sourceCurrency);
+      const destination = t.accounts.find(
+        (a) => a.kind === 'investment' && a.name.toLowerCase() === destinationName,
+      );
+      if (investment && (currency !== (sourceCurrency || 'IDR') || type !== 'expense'))
+        return bad('Investment contributions must be debits in the spending currency.');
+      if (investment && !validForexAmount(target, received ?? 0))
+        return bad('Enter a valid investment currency and received amount.');
+      if (destinationName && destination?.currency !== target)
+        return bad('Add the matching investment account before importing this row.');
+      if (investment && target === currency && received !== amount)
+        return bad('Amounts must match when both accounts use the same currency.');
       if (
         t.transactions.some(
           (x) =>
@@ -137,6 +182,7 @@ export function previewCsv(
       const account = t.accounts.find(
         (a) => a.name.toLowerCase() === get(r, 'account').trim().toLowerCase(),
       );
+      if (account?.kind === 'investment') return bad('Choose a spending account as the source.');
       return {
         ...base,
         state: 'new',
@@ -145,6 +191,14 @@ export function previewCsv(
           date,
           type: type as Transaction['type'],
           amount_fils: amount,
+          ...(received == null
+            ? {}
+            : {
+                forex_currency: target,
+                forex_received_fils: received,
+                investment_account_id: destination?.id,
+                investment_source_currency: sourceCurrency || undefined,
+              }),
           description: label,
           category_id: category?.id,
           merchant: get(r, 'merchant').trim() || undefined,

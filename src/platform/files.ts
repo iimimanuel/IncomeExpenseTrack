@@ -1,8 +1,11 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { withSystemFilePicker } from './system-file-picker';
 export async function readFile(): Promise<string | null> {
-  const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+  const result = await withSystemFilePicker(() =>
+    DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true }),
+  );
   if (result.canceled) return null;
   const asset = result.assets[0];
   if (asset.size && asset.size > 25 * 1024 * 1024)
@@ -23,7 +26,9 @@ export async function shareFile(name: string, content: string) {
   }
 }
 export async function pickBackupDirectory(): Promise<string | null> {
-  const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+  const permission = await withSystemFilePicker(() =>
+    FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync(),
+  );
   return permission.granted ? permission.directoryUri : null;
 }
 export async function automaticBackup(directory: string, date: string, encrypted: string) {

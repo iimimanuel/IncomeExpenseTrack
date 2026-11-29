@@ -2,14 +2,22 @@
   "expo": {
     "name": "Pocket Sense",
     "slug": "pocket-sense",
-    "version": "2.7.0",
+    "version": "2.7.4",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "scheme": "pocketsense",
     "android": {
+      "versionCode": 5,
       "package": "ace.software.pocketsense.rn",
       "allowBackup": false,
-      "permissions": ["RECORD_AUDIO", "USE_BIOMETRIC", "USE_FINGERPRINT", "POST_NOTIFICATIONS"]
+      "permissions": [
+        "RECORD_AUDIO",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "POST_NOTIFICATIONS",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
     },
     "plugins": [
       "expo-router",
@@ -17,8 +25,23 @@
       "expo-notifications",
       "expo-secure-store",
       "./plugins/with-pocket-android",
-      ["expo-sqlite", { "useSQLCipher": true }]
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ]
     ],
-    "experiments": { "typedRoutes": false }
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "bf3b2724-ecd3-4982-b7b7-c148235609db"
+      }
+    }
   }
 }

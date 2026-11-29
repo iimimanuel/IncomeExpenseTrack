@@ -1,12 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
+  BackHandler,
   Linking,
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   View,
+  useColorScheme,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,7 +20,9 @@ import { AppProvider, useApp, report, safely } from '../src/ui/context';
 import {
   Button,
   Card,
-  Choice,
+  CurrencyPicker,
+  FloatingEntryButton,
+  Icon,
   Input,
   Page,
   ThemeProvider,
@@ -27,47 +30,75 @@ import {
   Wrap,
   usePalette,
 } from '../src/ui/components';
+import { Brand, Navigation, WorkspaceHeader } from '../src/ui/navigation';
+import { PinPad } from '../src/ui/pin-pad';
+import { openPinSetup } from '../src/ui/pin-setup';
+import { BackupImport } from '../src/ui/backup-import';
 import { Editor, EditorSpec } from '../src/ui/editor';
 import { useForms } from '../src/ui/forms';
-import { Accounts, Activity, Catalog, Home, Planning, Screen } from '../src/ui/screens';
-import { SettingsScreen } from '../src/ui/settings-screen';
+import { Screens } from '../src/ui/screens';
+import { hasNewEntryButton, type Screen } from '../src/ui/tabs/tab-config';
 import {
   backupPassword,
   biometricUnlock,
   clearPin,
   forgetPassword,
+  getPinLength,
   hasPin,
-  setPin,
+  isBiometricUnlockEnabled,
   verifyPin,
 } from '../src/platform/security';
 import { syncReminders } from '../src/platform/notifications';
 import { automaticBackup } from '../src/platform/files';
+import { isSystemFilePickerOpen } from '../src/platform/system-file-picker';
 import { encryptBackup, makeBackup } from '../src/data/backup';
-import { currencies, today } from '../src/domain/finance';
+import { today } from '../src/domain/finance';
 import { initialTables } from '../src/domain/defaults';
 import { parseVoice } from '../src/domain/voice';
 import { recognizeSpeech } from '../src/platform/voice';
+import { loadAppearance, saveAppearance, type Appearance } from '../src/platform/appearance';
+import { getPalette } from '../src/ui/theme';
+import { makeDemoData } from '../src/data/demo';
 
 export default function App() {
   const [data, setData] = useState<AppData | null>(null),
     [error, setError] = useState(''),
     [locked, setLocked] = useState<boolean | null>(null),
     [pin, setPinValue] = useState(''),
+    [pinLength, setPinLength] = useState<number | null>(),
     [busy, setBusy] = useState(false),
+    [biometricsEnabled, setBiometricsEnabled] = useState(false),
     [quick, setQuick] = useState<string | null>(null),
     [resetText, setResetText] = useState(''),
     [resetVisible, setResetVisible] = useState(false);
-  const background = useRef<number | null>(null);
-  async function load() {
+  const background = useRef<{ startedAt: number; systemFilePicker: boolean } | null>(null);
+  const unlockPending = useRef(false);
+  const pinStarted = useRef(false);
+  const [appearance, setAppearance] = useState<Appearance>({
+    theme: 'system',
+    colorTheme: 'persona3',
+  });
+  const system = useColorScheme();
+  const mode =
+    appearance.theme === 'system' ? (system === 'dark' ? 'dark' : 'light') : appearance.theme;
+  const palette = getPalette(appearance.colorTheme, mode);
+  const applyAppearance = useCallback(async ({ theme, colorTheme }: Appearance) => {
+    const next = { theme, colorTheme };
+    setAppearance(next);
+    await saveAppearance(next).catch(() => {});
+  }, []);
+  const load = useCallback(async () => {
     try {
       setError('');
-      setData(await loadData());
+      const next = await loadData();
+      await applyAppearance(next.settings);
+      setData(next);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return false;
     }
-  }
+  }, [applyAppearance]);
   useEffect(() => {
     const enqueue = async (url: string | null) => {
       const action = url?.match(/[?&]quick=(expense|income|voice)/)?.[1];
@@ -86,8 +117,9 @@ export default function App() {
     return () => listener.remove();
   }, []);
   useEffect(() => {
-    void hasPin()
-      .then((value) => {
+    void Promise.all([hasPin(), loadAppearance().catch(() => null)])
+      .then(([value, saved]) => {
+        if (saved) setAppearance(saved);
         setLocked(value);
         if (!value) void load();
       })
@@ -96,11 +128,14 @@ export default function App() {
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
-        background.current ??= Date.now();
+        background.current ??= {
+          startedAt: Date.now(),
+          systemFilePicker: isSystemFilePickerOpen(),
+        };
       } else if (background.current) {
-        const elapsed = Date.now() - background.current;
+        const { startedAt, systemFilePicker } = background.current;
         background.current = null;
-        if (elapsed >= 30000)
+        if (!systemFilePicker && Date.now() - startedAt >= 30000)
           void hasPin()
             .then((value) => setLocked(value))
             .catch(() => setLocked(true));
@@ -108,135 +143,288 @@ export default function App() {
     });
     return () => listener.remove();
   }, []);
-  async function unlock(biometric = false) {
-    setBusy(true);
-    try {
-      const ok = biometric ? await biometricUnlock() : await verifyPin(pin);
-      if (!ok) throw new Error('Could not unlock. Try again.');
-      setPinValue('');
-      if (await load()) setLocked(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
+  const unlock = useCallback(
+    async (pinValue?: string, automatic = false) => {
+      if (unlockPending.current) return;
+      unlockPending.current = true;
+      setBusy(true);
+      try {
+        const ok = pinValue === undefined ? await biometricUnlock() : await verifyPin(pinValue);
+        if (!ok) throw new Error('Could not unlock. Try again.');
+        setPinValue('');
+        pinStarted.current = false;
+        if (await load()) setLocked(false);
+      } catch (e) {
+        if (pinValue !== undefined) {
+          setPinValue('');
+          pinStarted.current = false;
+        }
+        if (!automatic) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        unlockPending.current = false;
+        setBusy(false);
+      }
+    },
+    [load],
+  );
+  useEffect(() => {
+    if (!locked) {
+      setPinLength(undefined);
+      return;
     }
-  }
+    if (Platform.OS !== 'android') return;
+    let cancelled = false;
+    void getPinLength()
+      .catch(() => null)
+      .then((length) => {
+        if (!cancelled) setPinLength(length);
+      });
+    void isBiometricUnlockEnabled()
+      .then((enabled) => {
+        if (cancelled) return;
+        setBiometricsEnabled(enabled);
+        if (enabled && !pinStarted.current) void unlock(undefined, true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [locked, unlock]);
+  useEffect(() => {
+    if (!locked || busy || resetVisible || pinLength === undefined) return;
+    if (pin.length < (pinLength ?? 4)) return;
+    // Older records learn the PIN length after the first successful check.
+    const timer = setTimeout(
+      () => void unlock(pin),
+      pinLength === null && pin.length < 6 ? 1500 : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [locked, busy, resetVisible, pin, pinLength, unlock]);
   if (!data || locked) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: '#f5f6fa' }}>
-        <View
-          style={{
-            padding: 28,
-            flex: 1,
-            justifyContent: 'center',
-            gap: 18,
-            maxWidth: 500,
-            width: '100%',
-            alignSelf: 'center',
-          }}
-        >
-          <Txt bold size={30}>
-            Pocket Sense
-          </Txt>
-          {locked ? (
-            <>
-              <Txt muted>Unlock your private money tracker</Txt>
-              <Input
-                label="PIN"
-                secureTextEntry
-                keyboardType="number-pad"
-                maxLength={6}
-                value={pin}
-                onChangeText={setPinValue}
-              />
-              <Button
-                title={busy ? 'Checking…' : 'Unlock'}
-                disabled={busy}
-                onPress={() => void unlock()}
-              />
-              <Button
-                title="Use biometrics"
-                secondary
-                disabled={busy}
-                onPress={() => void unlock(true)}
-              />
-              <Button
-                title="Forgot PIN?"
-                secondary
-                onPress={() => setResetVisible(!resetVisible)}
-              />
-              {resetVisible && (
-                <>
-                  <Txt muted>
-                    Erase all local records to remove the lock. Existing backup files are not
-                    deleted.
+      <ThemeProvider palette={palette}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: palette.bg }}>
+          <StatusBar style={mode === 'light' ? 'dark' : 'light'} />
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              padding: 28,
+              flexGrow: 1,
+              justifyContent: 'center',
+              gap: 14,
+              maxWidth: 500,
+              width: '100%',
+              alignSelf: 'center',
+            }}
+          >
+            {!locked && <Brand />}
+            {locked ? (
+              <>
+                <View style={{ alignItems: 'center', gap: 8 }}>
+                  <Icon name="lock" size={19} />
+                  <Txt bold heading size={20}>
+                    Unlock Pocket Sense
                   </Txt>
-                  <Input
-                    label="Type ERASE to confirm"
-                    value={resetText}
-                    onChangeText={setResetText}
-                  />
-                  <Button
-                    title="Erase data and reset PIN"
-                    danger
-                    disabled={resetText !== 'ERASE' || busy}
-                    onPress={() => {
-                      setBusy(true);
-                      void safely(async () => {
-                        const fresh = { tables: initialTables(), settings: defaultSettings() };
-                        await saveData(fresh);
-                        await clearPin();
-                        await forgetPassword();
-                        setData(fresh);
-                        setLocked(false);
-                        setResetText('');
-                        setResetVisible(false);
-                      }).finally(() => setBusy(false));
-                    }}
-                  />
-                </>
-              )}
-            </>
-          ) : (
-            <Txt muted>
-              {error ? 'Unable to open your data. Nothing has been erased.' : 'Opening your data…'}
-            </Txt>
-          )}
-          {error ? <Txt color="#c2344f">{error}</Txt> : null}
-          {!locked && Boolean(error) ? (
-            <Button title="Try again" onPress={() => void load()} />
-          ) : null}
-        </View>
-      </SafeAreaView>
+                  <Txt muted>Enter your PIN</Txt>
+                </View>
+                <PinPad
+                  value={pin}
+                  maxDigits={pinLength ?? 6}
+                  disabled={busy || pinLength === undefined || resetVisible}
+                  onChange={(value) => {
+                    pinStarted.current = Boolean(value);
+                    setPinValue(value);
+                    setError('');
+                  }}
+                />
+                <View
+                  accessibilityLiveRegion="polite"
+                  style={{ alignSelf: 'center', minHeight: 18 }}
+                >
+                  {busy && (
+                    <Txt muted size={11}>
+                      Checking…
+                    </Txt>
+                  )}
+                </View>
+                <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  {biometricsEnabled && (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() => void unlock()}
+                      style={{ paddingHorizontal: 8, minHeight: 44, justifyContent: 'center' }}
+                    >
+                      <Txt color={palette.accent} size={11}>
+                        Use biometrics
+                      </Txt>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: resetVisible }}
+                    disabled={busy}
+                    onPress={() => setResetVisible(!resetVisible)}
+                    style={{ paddingHorizontal: 8, minHeight: 44, justifyContent: 'center' }}
+                  >
+                    <Txt muted size={11}>
+                      Forgot PIN?
+                    </Txt>
+                  </Pressable>
+                </View>
+                {resetVisible && (
+                  <>
+                    <Txt muted>
+                      Erase all local records to remove the lock. Existing backup files are not
+                      deleted.
+                    </Txt>
+                    <Input
+                      label="Type ERASE to confirm"
+                      value={resetText}
+                      onChangeText={setResetText}
+                    />
+                    <Button
+                      title="Erase data and reset PIN"
+                      danger
+                      disabled={resetText !== 'ERASE' || busy}
+                      onPress={() => {
+                        setBusy(true);
+                        void safely(async () => {
+                          const fresh = { tables: initialTables(), settings: defaultSettings() };
+                          await saveData(fresh);
+                          await clearPin();
+                          await forgetPassword();
+                          await applyAppearance(fresh.settings);
+                          setData(fresh);
+                          setLocked(false);
+                          pinStarted.current = false;
+                          setPinValue('');
+                          setResetText('');
+                          setResetVisible(false);
+                        }).finally(() => setBusy(false));
+                      }}
+                    />
+                  </>
+                )}
+              </>
+            ) : (
+              <Txt muted>
+                {error
+                  ? 'Unable to open your data. Nothing has been erased.'
+                  : 'Opening your data…'}
+              </Txt>
+            )}
+            {error ? <Txt color={palette.red}>{error}</Txt> : null}
+            {!locked && Boolean(error) ? (
+              <Button title="Try again" onPress={() => void load()} />
+            ) : null}
+          </ScrollView>
+        </SafeAreaView>
+      </ThemeProvider>
     );
   }
   return (
-    <AppProvider initial={data}>
-      <ThemeProvider>
-        <Shell
-          quick={quick}
-          consumeQuick={() => setQuick(null)}
-          lock={() => void hasPin().then((value) => setLocked(value))}
-        />
-      </ThemeProvider>
-    </AppProvider>
+    <ThemeProvider palette={palette}>
+      <Workspace
+        initial={data}
+        onAppearanceChange={applyAppearance}
+        quick={quick}
+        consumeQuick={() => setQuick(null)}
+        lock={() => void hasPin().then((value) => setLocked(value))}
+      />
+    </ThemeProvider>
   );
 }
-function Shell({
-  lock,
-  quick,
-  consumeQuick,
-}: {
+type ShellProps = {
   lock: () => void;
   quick: string | null;
   consumeQuick: () => void;
+};
+
+function Workspace({
+  initial,
+  onAppearanceChange,
+  ...props
+}: ShellProps & {
+  initial: AppData;
+  onAppearanceChange: (appearance: Appearance) => Promise<void>;
 }) {
-  const { data, configure, hidden, setHidden } = useApp();
+  const [example, setExample] = useState<AppData | null>(null);
+  const [appearance, setAppearance] = useState<Appearance>(initial.settings);
+  const system = useColorScheme();
+  const mode =
+    appearance.theme === 'system' ? (system === 'dark' ? 'dark' : 'light') : appearance.theme;
+  const exitDemo = () => setExample(null);
+  useEffect(() => {
+    if (props.quick) setExample(null);
+  }, [props.quick]);
+
+  return (
+    <AppProvider
+      initial={initial}
+      onAppearanceChange={onAppearanceChange}
+      onStartDemo={(theme) => {
+        setAppearance(theme);
+        setExample(makeDemoData(theme));
+      }}
+    >
+      {example && !props.quick ? (
+        <AppProvider
+          initial={example}
+          demo
+          onAppearanceChange={async (next) => {
+            setAppearance(next);
+          }}
+        >
+          <ThemeProvider palette={getPalette(appearance.colorTheme, mode)}>
+            <Shell {...props} quick={null} exitDemo={exitDemo} />
+          </ThemeProvider>
+        </AppProvider>
+      ) : (
+        <Shell {...props} />
+      )}
+    </AppProvider>
+  );
+}
+
+function Shell({ lock, quick, consumeQuick, exitDemo }: ShellProps & { exitDemo?: () => void }) {
+  const { data, configure, setHidden, demo } = useApp();
   const p = usePalette();
   const { width } = useWindowDimensions();
+  const system = useColorScheme();
+  const wide = width >= 900;
   const [screen, setScreen] = useState<Screen>('Home'),
+    [moreOpen, setMoreOpen] = useState(false),
     [editor, setEditor] = useState<EditorSpec | null>(null),
     [backupError, setBackupError] = useState('');
+  const showingMore = !wide && moreOpen;
+  const backStack = useRef<{ screen: Screen; moreOpen: boolean }[]>([]);
+  const go = (next: Screen) => {
+    if (next !== screen || showingMore) backStack.current.push({ screen, moreOpen: showingMore });
+    setScreen(next);
+    setMoreOpen(false);
+  };
+  const selectTab = (next: Screen) => {
+    backStack.current = [];
+    setScreen(next);
+    setMoreOpen(false);
+  };
+  const goBack = useCallback(() => {
+    if (showingMore) {
+      setMoreOpen(false);
+      return true;
+    }
+    const previous = backStack.current.pop();
+    if (!previous) return false;
+    setScreen(previous.screen);
+    setMoreOpen(previous.moreOpen);
+    return true;
+  }, [showingMore]);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', goBack);
+    return () => listener.remove();
+  }, [goBack]);
   const forms = useForms(setEditor);
   const voice = () =>
     safely(async () => {
@@ -252,14 +440,15 @@ function Shell({
   const background = useRef<number | null>(null),
     jobs = useRef(Promise.resolve());
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    if (demo || Platform.OS === 'web') return;
     void (
       data.settings.privateScreen
         ? ScreenCapture.preventScreenCaptureAsync()
         : ScreenCapture.allowScreenCaptureAsync()
     ).catch(report);
-  }, [data.settings.privateScreen]);
+  }, [data.settings.privateScreen, demo]);
   useEffect(() => {
+    if (demo) return;
     jobs.current = jobs.current
       .then(() => syncReminders(data))
       .catch((e) => setBackupError(`Reminders: ${e instanceof Error ? e.message : String(e)}`));
@@ -284,7 +473,7 @@ function Shell({
           setBackupError(`Automatic backup: ${e instanceof Error ? e.message : String(e)}`),
         );
     }
-  }, [data]);
+  }, [data, demo]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') background.current ??= Date.now();
@@ -295,52 +484,49 @@ function Shell({
     });
     return () => listener.remove();
   }, [data.settings.hideAmounts]);
-  const screens: Screen[] = [
-    'Home',
-    'Activity',
-    'Accounts',
-    'Budgets',
-    'Recurring',
-    'Loans',
-    'Savings circles',
-    'Categories',
-    'Merchants',
-    'Settings',
-  ];
+  const dark =
+    data.settings.theme === 'dark' ||
+    data.settings.theme === 'black' ||
+    (data.settings.theme === 'system' && system === 'dark');
+  const navigation = (
+    <Navigation
+      wide={wide}
+      screen={screen}
+      showingMore={showingMore}
+      go={selectTab}
+      showMore={() => setMoreOpen(true)}
+    />
+  );
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: p.bg }}>
-      <StatusBar
-        style={data.settings.theme === 'dark' || data.settings.theme === 'black' ? 'light' : 'auto'}
+    <SafeAreaView style={{ flex: 1, backgroundColor: p.card, direction: 'ltr' }}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <WorkspaceHeader
+        wide={wide}
+        lock={lock}
+        voice={() => void voice()}
+        back={showingMore || backStack.current.length > 0 ? goBack : undefined}
       />
-      <View
-        style={{
-          paddingHorizontal: 20,
-          paddingVertical: 10,
-          borderBottomWidth: 1,
-          borderColor: p.line,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <Txt bold size={17}>
-          ◈ Pocket Sense
-        </Txt>
-        <Wrap>
-          <Button
-            title={hidden ? 'Show amounts' : 'Hide amounts'}
-            secondary
-            onPress={() => setHidden(!hidden)}
-          />
-          <Button title="Lock" secondary onPress={lock} />
-          <Button title="Voice" secondary onPress={() => void voice()} />
-        </Wrap>
-      </View>
+      {exitDemo && (
+        <View
+          style={{
+            paddingHorizontal: 16,
+            paddingVertical: 6,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            backgroundColor: p.tint,
+          }}
+        >
+          <Txt bold>Demo mode · Sample data</Txt>
+          <Button title="Exit demo" secondary icon="log-out" onPress={exitDemo} />
+        </View>
+      )}
       {Platform.OS === 'web' && (
-        <View style={{ padding: 8, backgroundColor: p.tint }}>
-          <Txt size={12}>
-            Browser preview · data lasts only for this session · Android security and device
-            features require the native build.
+        <View
+          style={{ paddingHorizontal: wide ? 28 : 16, paddingVertical: 5, backgroundColor: p.bg }}
+        >
+          <Txt size={10} muted>
+            Web preview · Data resets on reload.
           </Txt>
         </View>
       )}
@@ -350,115 +536,87 @@ function Shell({
         </Pressable>
       ) : null}
       {!data.settings.onboarded ? (
-        <Welcome
-          edit={setEditor}
-          openSettings={() => {
-            void configure({ onboarded: true });
-            setScreen('Settings');
-          }}
-        />
+        <Welcome edit={setEditor} />
       ) : (
-        <View style={{ flex: 1, flexDirection: width >= 900 ? 'row' : 'column' }}>
-          <ScrollView
-            horizontal={width < 900}
-            style={
-              width >= 900
-                ? { width: 180, flexGrow: 0, backgroundColor: p.card }
-                : { maxHeight: 56, backgroundColor: p.card }
-            }
-            contentContainerStyle={{ padding: 8, gap: 6 }}
-          >
-            {screens.map((s) => (
-              <Pressable
-                key={s}
-                accessibilityRole="tab"
-                aria-selected={s === screen}
-                onPress={() => setScreen(s)}
-                style={{
-                  paddingVertical: 10,
-                  paddingHorizontal: 14,
-                  borderRadius: 10,
-                  backgroundColor: s === screen ? p.tint : p.card,
-                }}
-              >
-                <Txt bold={s === screen} color={s === screen ? p.accent : p.muted} size={13}>
-                  {s}
-                </Txt>
-              </Pressable>
-            ))}
-          </ScrollView>
-          <View style={{ flex: 1 }}>
-            {screen === 'Home' ? (
-              <Home forms={forms} go={setScreen} />
-            ) : screen === 'Activity' ? (
-              <Activity forms={forms} />
-            ) : screen === 'Accounts' ? (
-              <Accounts forms={forms} />
-            ) : screen === 'Categories' || screen === 'Merchants' ? (
-              <Catalog kind={screen} forms={forms} />
-            ) : screen === 'Settings' ? (
-              <SettingsScreen edit={setEditor} />
-            ) : (
-              <Planning screen={screen} forms={forms} />
+        <View
+          style={{
+            flex: 1,
+            flexDirection: wide ? 'row' : 'column',
+          }}
+        >
+          {wide && navigation}
+          <View style={{ flex: 1, minWidth: 0, backgroundColor: p.bg }}>
+            <Screens
+              screen={screen}
+              showingMore={showingMore}
+              forms={forms}
+              go={go}
+              edit={setEditor}
+            />
+            {!showingMore && hasNewEntryButton(screen) && (
+              <FloatingEntryButton wide={wide} onPress={() => forms.transaction()} />
             )}
           </View>
+          {!wide && navigation}
         </View>
       )}
       {editor && <Editor key={editor.title} spec={editor} close={() => setEditor(null)} />}
     </SafeAreaView>
   );
 }
-function Welcome({
-  edit,
-  openSettings,
-}: {
-  edit: (spec: EditorSpec) => void;
-  openSettings: () => void;
-}) {
-  const { data, configure } = useApp();
-  const [search, setSearch] = useState('');
+function Welcome({ edit }: { edit: (spec: EditorSpec) => void }) {
+  const { data, configure, startDemo } = useApp();
+  const [importOpen, setImportOpen] = useState(false);
+  const p = usePalette();
+  const { hero } = p;
   return (
-    <Page>
-      <Card>
-        <Txt bold size={32}>
-          Make sense of your money.
+    <Page narrow>
+      <View style={{ backgroundColor: hero.surface, borderRadius: 22, padding: 24, gap: 12 }}>
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 13,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: hero.inset,
+          }}
+        >
+          <Icon name="credit-card" color={hero.muted} />
+        </View>
+        <Txt bold heading size={28} color={hero.text}>
+          Track your money
         </Txt>
-        <Txt muted>Track spending, plan bills and manage accounts privately on your device.</Txt>
-        <Input label="Choose your currency" value={search} onChangeText={setSearch} />
-        <Choice
+        <Txt color={hero.muted}>Record income and spending, manage accounts, and plan bills.</Txt>
+      </View>
+      <Card>
+        <CurrencyPicker
           value={data.settings.currency}
-          options={currencies
-            .filter((c) => c.includes(search.toUpperCase()))
-            .map((value) => ({ value, label: value }))}
           onChange={(currency) => void safely(() => configure({ currency }))}
         />
+        <Button
+          title="Start tracking"
+          icon="arrow-right"
+          onPress={() => void safely(() => configure({ onboarded: true, versionSeen: '2.7.0-rn' }))}
+        />
+        <View style={{ height: 1, backgroundColor: p.line }} />
         <Wrap>
+          {startDemo && <Button title="Try demo" icon="play" secondary onPress={startDemo} />}
           <Button
-            title="Start tracking"
-            onPress={() =>
-              void safely(() => configure({ onboarded: true, versionSeen: '2.7.0-rn' }))
-            }
+            title="Import a backup"
+            icon="upload"
+            secondary
+            onPress={() => setImportOpen(true)}
           />
-          <Button title="Import a backup" secondary onPress={openSettings} />
           <Button
             title="Set a PIN"
+            icon="lock"
             secondary
-            onPress={() =>
-              edit({
-                title: 'Protect your app',
-                fields: [
-                  { key: 'pin', label: 'PIN (4–6 digits)', kind: 'password', required: true },
-                  { key: 'confirm', label: 'Confirm PIN', kind: 'password', required: true },
-                ],
-                save: async (v) => {
-                  if (v.pin !== v.confirm) throw new Error('PINs do not match.');
-                  await setPin(v.pin);
-                },
-              })
-            }
+            onPress={() => void safely(() => openPinSetup(edit))}
           />
         </Wrap>
       </Card>
+      {importOpen && <BackupImport close={() => setImportOpen(false)} />}
     </Page>
   );
 }

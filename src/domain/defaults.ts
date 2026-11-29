@@ -1,4 +1,24 @@
-import { emptyTables, type Tables } from './models';
+import { emptyTables, newId, type Tables } from './models';
+
+export function categorizeInvestments(tables: Tables) {
+  const entries = tables.transactions.filter((entry) => entry.investment_account_id != null);
+  if (!entries.length) return;
+  const names = new Map(
+    tables.categories.map((category) => [category.name.toLowerCase(), category]),
+  );
+  let name = 'Investment';
+  for (let suffix = 2; names.get(name.toLowerCase())?.type === 'income'; suffix++)
+    name = suffix === 2 ? 'Investment contributions' : `Investment contributions ${suffix - 1}`;
+  const category = names.get(name.toLowerCase()) ?? {
+    id: newId(tables.categories),
+    name,
+    type: 'expense' as const,
+    color: '#0d9488',
+    parent_id: null,
+  };
+  if (!names.has(name.toLowerCase())) tables.categories.push(category);
+  for (const entry of entries) entry.category_id = category.id;
+}
 const definitions = [
   ['groceries', 'Groceries', 'expense', '#22c55e'],
   ['dining', 'Dining Out', 'expense', '#f97316'],
