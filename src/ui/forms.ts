@@ -1,4 +1,5 @@
 import { useApp } from './context';
+import { isDeposit } from '../domain/deposits';
 import { type EditorSpec, type Field, choices } from './editor';
 import {
   newId,
@@ -109,7 +110,11 @@ export function useForms(open: (spec: EditorSpec) => void) {
   const categoryField = select('category_id', 'Category', categories(), false);
   const typeField = select('type', 'Type', choices(['expense', 'income']));
   const validCategory = (id: number | null, type: string) => {
-    if (id != null && t.categories.find((c) => c.id === id)?.type !== type)
+    if (
+      id != null &&
+      t.categories.find((c) => c.id === id)?.purpose !== 'time-deposit' &&
+      t.categories.find((c) => c.id === id)?.type !== type
+    )
       throw new Error('Choose a category matching the entry type.');
   };
   return {
@@ -119,13 +124,35 @@ export function useForms(open: (spec: EditorSpec) => void) {
           (a) => a.kind === 'investment' && (!a.closed || a.id === row?.investment_account_id),
         )
         .map((a) => ({ value: String(a.id), label: `${a.name} · ${a.currency}` }));
-      const canLink = row?.type === 'expense' && row.loan_id == null && row.circle_id == null;
+      const canLink =
+        row?.type === 'expense' && !isDeposit(row) && row.loan_id == null && row.circle_id == null;
       open({
         title: row ? 'Edit entry' : 'New entry',
         presentation: row && !row.forex_currency ? undefined : 'sheet',
         fields: [
           typeField,
           money(),
+          ...(!row?.forex_currency && row?.loan_id == null && row?.circle_id == null
+            ? [
+                select('tracking', 'Category treatment', [
+                  { value: 'ordinary', label: 'Ordinary income / spending' },
+                  { value: 'deposit', label: 'Time deposit — principal excluded' },
+                ]),
+                {
+                  ...text('deposit_ref', 'Deposit reference (same for money out and in)', true),
+                  visibleWhen: (v: Record<string, string>) => v.tracking === 'deposit',
+                  hint: 'Use a unique name for each deposit, e.g. BCA November 2026. Expense = money out; income = money in.',
+                },
+                {
+                  ...select('deposit_closed', 'Final return / close deposit', [
+                    { value: '0', label: 'No — still active' },
+                    { value: '1', label: 'Yes — recognize in minus out as interest' },
+                  ]),
+                  visibleWhen: (v: Record<string, string>) =>
+                    v.tracking === 'deposit' && v.type === 'income',
+                },
+              ]
+            : []),
           ...(canLink
             ? [
                 select(
@@ -148,13 +175,16 @@ export function useForms(open: (spec: EditorSpec) => void) {
           date(),
           {
             ...categoryField,
-            visibleWhen: (values) => !values.investment_account_id,
+            visibleWhen: (values) => !values.investment_account_id && values.tracking !== 'deposit',
           },
           text('merchant', 'Merchant (existing or new)'),
           accountField,
         ],
         initial: {
           type: row?.type ?? 'expense',
+          tracking: row?.deposit_ref ? 'deposit' : 'ordinary',
+          deposit_ref: row?.deposit_ref ?? '',
+          deposit_closed: String(row?.deposit_closed ?? 0),
           amount: row ? filsToDecimal(row.amount_fils) : '',
           forex_currency: row?.forex_currency ?? 'USD',
           investment_account_id: String(row?.investment_account_id ?? ''),
@@ -177,13 +207,15 @@ export function useForms(open: (spec: EditorSpec) => void) {
         },
         save: async (v) => {
           const cat =
+            v.tracking === 'deposit' ||
             v.investment_account_id ||
             (row?.investment_account_id && v.category_id === String(row.category_id))
               ? null
               : numberOrNull(v.category_id);
           validCategory(cat, v.type);
           await change((t) => {
-            const destinationId = numberOrNull(v.investment_account_id);
+            const destinationId =
+              v.tracking === 'deposit' ? null : numberOrNull(v.investment_account_id);
             const destination = t.accounts.find(
               (a) => a.id === destinationId && a.kind === 'investment',
             );
@@ -197,11 +229,14 @@ export function useForms(open: (spec: EditorSpec) => void) {
             const currency =
               destination?.currency ??
               (row?.forex_currency && !row.investment_account_id ? v.forex_currency : undefined);
-            const received = v.forex_received
-              ? amount(v.forex_received)
-              : destination?.currency === sourceCurrency
-                ? sent
-                : undefined;
+            const received =
+              v.tracking === 'deposit'
+                ? undefined
+                : v.forex_received
+                  ? amount(v.forex_received)
+                  : destination?.currency === sourceCurrency
+                    ? sent
+                    : undefined;
             if (destination && received === undefined)
               throw new Error('Enter the amount received.');
             if (
@@ -215,6 +250,13 @@ export function useForms(open: (spec: EditorSpec) => void) {
               ...row,
               type: v.type as Transaction['type'],
               amount_fils: sent,
+              deposit_ref: v.tracking === 'deposit' ? v.deposit_ref.trim() : undefined,
+              deposit_closed:
+                v.tracking === 'deposit'
+                  ? v.type === 'income' && v.deposit_closed === '1'
+                    ? (1 as const)
+                    : (0 as const)
+                  : undefined,
               forex_received_fils: received,
               forex_currency: received === undefined ? undefined : currency,
               investment_account_id: destination?.id,
@@ -499,7 +541,7 @@ export function useForms(open: (spec: EditorSpec) => void) {
             'category_id',
             'Expense category',
             t.categories
-              .filter((c) => c.type === 'expense')
+              .filter((c) => c.type === 'expense' && c.purpose !== 'time-deposit')
               .map((c) => ({ value: String(c.id), label: c.name })),
           ),
           money('limit', 'Limit'),

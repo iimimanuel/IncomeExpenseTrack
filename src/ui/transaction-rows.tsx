@@ -6,6 +6,7 @@ import type { Forms } from './forms';
 import { formatForexRate, formatMoney, isForexConversion } from '../domain/finance';
 import type { Transaction } from '../domain/models';
 import { BatchedRows } from './batched-rows';
+import { isDeposit } from '../domain/deposits';
 
 export function useMoney() {
   const { data, hidden } = useApp();
@@ -26,6 +27,9 @@ export function TransactionRow({
   const title = t.description || 'Untitled entry';
   const detail = [
     t.date,
+    isDeposit(t)
+      ? `Time deposit · ${t.deposit_ref} · ${t.type === 'expense' ? 'Out' : t.deposit_closed ? 'Final return' : 'In'}`
+      : undefined,
     isForexConversion(t)
       ? `Investment · ${formatMoney(t.forex_received_fils, t.forex_currency, hidden)} · ${formatForexRate(t.amount_fils, t.forex_received_fils, t.forex_currency, hidden, t.investment_source_currency)}`
       : hidden

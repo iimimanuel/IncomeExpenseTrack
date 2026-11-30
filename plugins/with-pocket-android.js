@@ -10,6 +10,8 @@ module.exports = function withPocketAndroid(config) {
   config = withAndroidManifest(config, (config) => {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults);
     app.$['android:allowBackup'] = 'false';
+    // LAN WebSockets carry authenticated AES-GCM envelopes; never send plaintext finance data.
+    app.$['android:usesCleartextTraffic'] = 'true';
     app.receiver = app.receiver || [];
     for (const [name, label, resource] of [
       ['.PocketWidget', '@string/pocket_quick_add', '@xml/pocket_widget_info'],

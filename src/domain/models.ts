@@ -11,6 +11,7 @@ export interface Category {
   type: TransactionType;
   color: string;
   parent_id?: number | null;
+  purpose?: 'time-deposit';
 }
 export interface Merchant {
   id: number;
@@ -30,6 +31,8 @@ export interface Transaction {
   id: number;
   uid?: string;
   amount_fils: number;
+  deposit_ref?: string;
+  deposit_closed?: 0 | 1;
   forex_currency?: string;
   forex_received_fils?: number;
   investment_account_id?: number;

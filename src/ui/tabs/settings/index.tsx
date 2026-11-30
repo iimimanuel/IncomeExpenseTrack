@@ -10,6 +10,7 @@ import { General } from './sections/general';
 import { MonthCalendar } from './sections/month-calendar';
 import { Reminders } from './sections/reminders';
 import { Security } from './sections/security';
+import { PcConnection } from './sections/pc-connection';
 import type { SettingsWork } from './types';
 
 export function Settings({ edit }: Pick<TabProps, 'edit'>) {
@@ -30,6 +31,7 @@ export function Settings({ edit }: Pick<TabProps, 'edit'>) {
         </Card>
       )}
       {!demo && <Security edit={edit} />}
+      {!demo && <PcConnection />}
       {!demo && <Reminders work={work} />}
       <DashboardCards />
       <MonthCalendar />

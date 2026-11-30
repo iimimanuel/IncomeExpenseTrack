@@ -69,6 +69,7 @@ export function parseCsv(source: string): string[][] {
 export function exportCsv(t: Tables, kind: CsvKind): string {
   let rows: string[][];
   const includesForex = kind === 'transactions' && t.transactions.some(isForexConversion);
+  const includesDeposits = kind === 'transactions' && t.transactions.some((r) => r.deposit_ref);
   if (kind === 'transactions')
     rows = [
       [
@@ -79,6 +80,7 @@ export function exportCsv(t: Tables, kind: CsvKind): string {
         'category',
         'merchant',
         'account',
+        ...(includesDeposits ? ['deposit_ref', 'deposit_closed'] : []),
         ...(includesForex
           ? ['forex_currency', 'forex_received', 'investment_account', 'investment_source_currency']
           : []),
@@ -91,6 +93,9 @@ export function exportCsv(t: Tables, kind: CsvKind): string {
         t.categories.find((c) => c.id === r.category_id)?.name ?? '',
         r.merchant ?? '',
         t.accounts.find((a) => a.id === r.account_id)?.name ?? '',
+        ...(includesDeposits
+          ? [r.deposit_ref ?? '', r.deposit_closed == null ? '' : String(r.deposit_closed)]
+          : []),
         ...(includesForex
           ? [
               r.forex_currency ?? '',
@@ -155,6 +160,18 @@ export function previewCsv(
       const destinationName = get(r, 'investment_account').trim().toLowerCase();
       const sourceCurrency = get(r, 'investment_source_currency').trim().toUpperCase();
       const investment = Boolean(target || receivedText || destinationName || sourceCurrency);
+      const depositRef = get(r, 'deposit_ref').trim();
+      const depositClosed = get(r, 'deposit_closed').trim();
+      if (
+        depositRef.length > 120 ||
+        (depositClosed && !['0', '1'].includes(depositClosed)) ||
+        (depositClosed && !depositRef) ||
+        (depositRef && investment) ||
+        (depositClosed === '1' && type !== 'income')
+      )
+        return bad(
+          'Invalid time deposit reference, closing flag, or conflicting investment fields.',
+        );
       const destination = t.accounts.find(
         (a) => a.kind === 'investment' && a.name.toLowerCase() === destinationName,
       );
@@ -172,6 +189,8 @@ export function previewCsv(
             x.date === date &&
             x.type === type &&
             x.amount_fils === amount &&
+            (x.deposit_ref ?? '') === depositRef &&
+            (x.deposit_closed ?? 0) === (depositClosed === '1' ? 1 : 0) &&
             x.description === label,
         )
       )
@@ -191,6 +210,12 @@ export function previewCsv(
           date,
           type: type as Transaction['type'],
           amount_fils: amount,
+          ...(depositRef
+            ? {
+                deposit_ref: depositRef,
+                deposit_closed: depositClosed === '1' ? (1 as const) : (0 as const),
+              }
+            : {}),
           ...(received == null
             ? {}
             : {

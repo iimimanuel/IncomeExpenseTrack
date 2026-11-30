@@ -7,14 +7,15 @@ import type { Backup, Tables } from '../domain/models';
 import { emptyTables, tableNames } from '../domain/models';
 import { currencies, frequencies, isIsoDate, validForexAmount } from '../domain/finance';
 import { categorizeInvestments, initialTables } from '../domain/defaults';
+import { categorizeDeposits, validateDeposits } from '../domain/deposits';
 
 type Row = Record<string, unknown>;
 const columns: Record<keyof Tables, string> = {
-  categories: 'id uid name type color parent_id',
+  categories: 'id uid name type color parent_id purpose',
   merchants: 'id uid name',
   accounts: 'id uid name kind opening_fils closed currency',
   transactions:
-    'id uid amount_fils forex_received_fils forex_currency investment_account_id investment_source_currency gotrade_usd_fils type date description merchant category_id account_id loan_id circle_id created_at',
+    'id uid amount_fils deposit_ref deposit_closed forex_received_fils forex_currency investment_account_id investment_source_currency gotrade_usd_fils type date description merchant category_id account_id loan_id circle_id created_at',
   budgets: 'id uid category_id limit_fils period',
   recurring_expenses:
     'id uid description amount_fils frequency anchor_date type category_id merchant notes active account_id due_time reminder_days',
@@ -35,7 +36,7 @@ const required: Record<keyof Tables, string> = {
   transfers: 'id from_account_id to_account_id amount_fils date',
 };
 const integerFields =
-  'id amount_fils forex_received_fils investment_account_id gotrade_usd_fils limit_fils category_id account_id loan_id circle_id parent_id from_account_id to_account_id opening_fils closed active due_time reminder_days contribution_fils rounds payout_round'.split(
+  'id amount_fils deposit_closed forex_received_fils investment_account_id gotrade_usd_fils limit_fils category_id account_id loan_id circle_id parent_id from_account_id to_account_id opening_fils closed active due_time reminder_days contribution_fils rounds payout_round'.split(
     ' ',
   );
 const fail = (message: string): never => {
@@ -94,7 +95,8 @@ function checkRow(table: keyof Tables, input: unknown): Row {
     fail('Invalid frequency.');
   if (row.period != null && !['weekly', 'monthly'].includes(String(row.period)))
     fail('Invalid budget period.');
-  for (const key of ['closed', 'active'])
+  if (row.purpose != null && row.purpose !== 'time-deposit') fail('Invalid category purpose.');
+  for (const key of ['closed', 'active', 'deposit_closed'])
     if (row[key] != null && row[key] !== 0 && row[key] !== 1) fail(`Invalid ${key}.`);
   if (row.due_time != null && (Number(row.due_time) < 0 || Number(row.due_time) > 1439))
     fail('Invalid due time.');
@@ -114,7 +116,11 @@ function checkRow(table: keyof Tables, input: unknown): Row {
 export function makeBackup(tables: Tables, currency: string): Backup {
   return {
     format: 'pocketsense-backup',
-    version: 5,
+    version:
+      tables.transactions.some((t) => t.deposit_ref || t.deposit_closed != null) ||
+      tables.categories.some((c) => c.purpose)
+        ? 6
+        : 5,
     exported_at: new Date().toISOString(),
     currency,
     tables,
@@ -131,7 +137,7 @@ export function parseBackup(plain: string): Backup {
     doc.format !== 'pocketsense-backup' ||
     !Number.isInteger(doc.version) ||
     Number(doc.version) < 1 ||
-    Number(doc.version) > 5
+    Number(doc.version) > 6
   )
     fail('Unsupported Pocket Sense backup version.');
   if (!currencies.includes(String(doc.currency))) fail('Unsupported currency.');
@@ -193,6 +199,13 @@ export function parseBackup(plain: string): Backup {
     if (tables.accounts.find((a) => a.id === t.account_id)?.kind === 'investment')
       fail('Choose a spending account for the source.');
     ref(t.category_id, 'categories');
+    if (
+      tables.categories.find((c) => c.id === t.category_id)?.purpose === 'time-deposit' &&
+      !('deposit_ref' in t && t.deposit_ref)
+    )
+      fail(
+        'Time deposit category requires a deposit reference. Choose Time deposit treatment in the transaction editor.',
+      );
   }
   for (const t of tables.transactions) {
     ref(t.loan_id, 'loans');
@@ -222,7 +235,10 @@ export function parseBackup(plain: string): Backup {
   }
   for (const b of tables.budgets) {
     ref(b.category_id, 'categories', true);
-    if (tables.categories.find((c) => c.id === b.category_id)?.type !== 'expense')
+    if (
+      tables.categories.find((c) => c.id === b.category_id)?.type !== 'expense' ||
+      tables.categories.find((c) => c.id === b.category_id)?.purpose === 'time-deposit'
+    )
       fail('A budget requires an expense category.');
   }
   for (const t of tables.transfers) {
@@ -251,6 +267,8 @@ export function parseBackup(plain: string): Backup {
         ...cat,
         id: tables.categories.reduce((max, c) => Math.max(max, c.id), 0) + 1,
       });
+  validateDeposits(tables);
+  categorizeDeposits(tables);
   categorizeInvestments(tables);
   return {
     format: 'pocketsense-backup',

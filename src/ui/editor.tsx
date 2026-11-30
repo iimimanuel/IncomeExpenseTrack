@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Modal,
   View,
   ScrollView,
@@ -46,6 +47,8 @@ export function Editor({ spec, close }: { spec: EditorSpec; close: () => void })
   const [values, setValues] = useState(spec.initial ?? {}),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const initialValues = useRef({ ...spec.initial });
+  const discardPromptOpen = useRef(false);
   const [step, setStep] = useState(0);
   const visibleFields = spec.stepByStep
     ? spec.fields.slice(step, step + 1)
@@ -64,6 +67,40 @@ export function Editor({ spec, close }: { spec: EditorSpec; close: () => void })
     return () => listener.remove();
   }, []);
 
+  function dismissEditor() {
+    if (busy || discardPromptOpen.current) return;
+    const dirty = spec.fields.some(
+      ({ key }) => (values[key] ?? '') !== (initialValues.current[key] ?? ''),
+    );
+    if (!dirty) {
+      close();
+      return;
+    }
+    if (Platform.OS === 'web') {
+      if (window.confirm('Discard changes?\nYour unsaved changes will be lost.')) close();
+      return;
+    }
+    discardPromptOpen.current = true;
+    const keepEditing = () => {
+      discardPromptOpen.current = false;
+    };
+    Alert.alert(
+      'Discard changes?',
+      'Your unsaved changes will be lost.',
+      [
+        { text: 'Keep editing', style: 'cancel', onPress: keepEditing },
+        {
+          text: 'Discard changes',
+          style: 'destructive',
+          onPress: () => {
+            discardPromptOpen.current = false;
+            close();
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: keepEditing },
+    );
+  }
   function requestClose() {
     if (Platform.OS === 'android') {
       if (Keyboard.isVisible() || TextInput.State.currentlyFocusedInput()) {
@@ -78,7 +115,7 @@ export function Editor({ spec, close }: { spec: EditorSpec; close: () => void })
   }
   function goBack() {
     if (step === 0) {
-      close();
+      dismissEditor();
       return;
     }
     setError('');
@@ -132,7 +169,7 @@ export function Editor({ spec, close }: { spec: EditorSpec; close: () => void })
       >
         {(dialog || sheet) && (
           <ModalBackdrop
-            onPress={openDate ? () => setOpenDate(undefined) : close}
+            onPress={openDate ? () => setOpenDate(undefined) : dismissEditor}
             disabled={busy}
           />
         )}

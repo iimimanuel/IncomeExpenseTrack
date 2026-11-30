@@ -253,7 +253,7 @@ describe('backup validation', () => {
   });
   it('rejects newer versions and unsupported currencies', () => {
     expect(() =>
-      parseBackup(JSON.stringify({ ...makeBackup(emptyTables(), 'USD'), version: 6 })),
+      parseBackup(JSON.stringify({ ...makeBackup(emptyTables(), 'USD'), version: 7 })),
     ).toThrow();
     expect(() => parseBackup(JSON.stringify(makeBackup(emptyTables(), 'BAD')))).toThrow();
   });

@@ -1,4 +1,5 @@
 import type { Account, Category, Circle, Frequency, Loan, Tables, Transaction } from './models';
+import { isDeposit, reportingTransactions } from './deposits';
 
 export const currencies =
   'JOD SAR AED KWD QAR BHD OMR EGP IQD LBP SYP MAD DZD TND LYD YER SDG MRU DJF SOS KMF USD EUR GBP JPY CNY CHF CAD AUD HKD SGD SEK KRW NOK NZD INR MXN TWD ZAR BRL DKK PLN THB IDR CZK TRY HUF CLP PHP MYR RON RUB COP PEN ARS BGN NGN ISK VND PKR BDT UAH KES RSD ALL BAM MKD MDL BYN LKR NPR MVR AFN MMK KHR LAK MNT BND MOP KZT UZS KGS TJS AZN GEL AMD ETB UGX TZS RWF GHS XOF XAF ZMW MUR DOP GTQ CRC UYU BOB'.split(
@@ -114,7 +115,7 @@ export function formatForexRate(
 }
 
 export const totals = (rows: Transaction[], from?: string, until?: string) =>
-  rows
+  reportingTransactions(rows)
     .filter((t) => (!from || t.date >= from) && (!until || t.date <= until))
     .reduce(
       (a, t) => {
@@ -159,6 +160,7 @@ export const budgetSpent = (
       (t) =>
         t.type === 'expense' &&
         !isForexConversion(t) &&
+        !isDeposit(t) &&
         ids.includes(t.category_id ?? -1) &&
         t.date >= from &&
         t.date <= until,

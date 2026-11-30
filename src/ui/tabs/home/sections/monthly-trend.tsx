@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportingTransactions } from '../../../../domain/deposits';
 import { View } from 'react-native';
 import { safely, useApp } from '../../../context';
 import type { DashboardSectionProps } from '../types';
@@ -29,7 +30,7 @@ export function MonthlyTrendSection({
     return { date, income: 0, expense: 0, investment: 0 };
   });
   const monthBuckets = new Map(months.map((bucket) => [bucket.date.slice(0, 7), bucket]));
-  for (const entry of tables.transactions) {
+  for (const entry of reportingTransactions(tables.transactions)) {
     const bucket = monthBuckets.get(entry.date.slice(0, 7));
     if (bucket) bucket[isForexConversion(entry) ? 'investment' : entry.type] += entry.amount_fils;
   }

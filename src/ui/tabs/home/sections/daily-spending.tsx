@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportingTransactions } from '../../../../domain/deposits';
 import { useApp } from '../../../context';
 import type { DashboardSectionProps } from '../types';
 import { dayAfter, isForexConversion } from '../../../../domain/finance';
@@ -10,7 +11,7 @@ export function DailySpendingSection({ currentDate }: Pick<DashboardSectionProps
   } = useApp();
   const days = new Map<string, { amount: number; investment: number }>();
   const start = dayAfter(currentDate, -29);
-  for (const entry of t.transactions) {
+  for (const entry of reportingTransactions(t.transactions)) {
     if (entry.type !== 'expense' || entry.date < start || entry.date > currentDate) continue;
     const day = days.get(entry.date) ?? { amount: 0, investment: 0 };
     day[isForexConversion(entry) ? 'investment' : 'amount'] += entry.amount_fils;

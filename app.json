@@ -26,6 +26,13 @@
       "expo-secure-store",
       "./plugins/with-pocket-android",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Pocket Sense to scan your PC pairing QR code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-sqlite",
         {
           "useSQLCipher": true

@@ -115,6 +115,7 @@ export function ActivityFilters({
           { value: 'expense', label: 'Expenses' },
           { value: 'income', label: 'Income' },
           { value: 'forex', label: 'Investment' },
+          { value: 'deposit', label: 'Time deposits' },
         ]}
         onChange={(type) => onChange({ type })}
       />
